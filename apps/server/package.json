@@ -14,7 +14,7 @@
     "pdfjs-dist": "6.2.108",
     "playwright-core": "1.65.0-alpha-2026-10-30",
     "unpdf": "1.8.1",
-    "ws": "8.21.3"
+    "ws": "8.23.0"
   },
   "scripts": {
     "dev": "node --watch --env-file-if-exists=../../.env --experimental-strip-types src/index.ts",
