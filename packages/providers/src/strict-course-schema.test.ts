@@ -3,7 +3,7 @@ import {strictCourseSchema,omitCourseNulls} from './strict-course-schema.ts';
 import {parseAndValidate} from './llm.ts';
 it('requires optional wire fields as nullable without mutating the original validation schema',()=>{
  const source={type:'object',properties:{title:{type:'string',minLength:1},guidance:{type:'object',properties:{notes:{type:'string'}},required:['notes'],additionalProperties:false}},required:['title'],additionalProperties:false};
- const wire=strictCourseSchema(source) as any;
+ const wire=strictCourseSchema(source) as {required:string[];properties:{guidance:{anyOf:[{required:string[]},unknown]}}};
  expect(wire.required).toEqual(['title','guidance']);
  expect(wire.properties.guidance.anyOf[1]).toEqual({type:'null'});
  expect(wire.properties.guidance.anyOf[0].required).toEqual(['notes']);

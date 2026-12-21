@@ -126,7 +126,7 @@ export class FixedLectureService {
   }
 
   #waitForSpeech(runtime: RuntimeSession, speech: FixedSessionView["speech"], complete: () => void) {
-    const delay = Math.max(1,speech.durationMs)+(speech.provider === "fish-audio" ? 850 : 0);
+    const delay = Math.max(1,speech.durationMs)+(["irodori-local","piper-plus"].includes(speech.provider ?? "") ? 850 : 0);
     this.#playbackDeadlines.set(runtime,{deadline: Date.now()+delay,maxDeadline:Date.now()+delay+30_000,complete,audioUrl:speech.audioUrl,epoch:speech.epoch});
     runtime.timer = this.#requireLiveExecution && speech.audioUrl
       ? setTimeout(()=>this.#haltExecution(runtime,"音声の再生開始を確認できませんでした。教室で音声を有効にして再開してください。"),30_000)
@@ -850,7 +850,7 @@ export class FixedLectureService {
       runtime.speechAbort = null;
       this.#speechArtifacts.set(artifact.cacheKey, artifact);
       this.#startPlayback(runtime, unitId, epoch, {
-        mode: "fish-audio", playing: true, epoch, unitId, text: finalizedText, startedAt: new Date().toISOString(), durationMs: artifact.durationMs,
+        mode: "audio", playing: true, epoch, unitId, text: finalizedText, startedAt: new Date().toISOString(), durationMs: artifact.durationMs,
         audioUrl: `/api/sessions/${encodeURIComponent(runtime.id)}/speech/${artifact.cacheKey}?epoch=${epoch}`, failure: null,
         ...(artifact.transcriptFormat ? {transcriptFormat:artifact.transcriptFormat} : {}), segments: artifact.segments.map((segment) => ({ ...segment, semanticTargetIds: unit.focusTargetIds })),
         provider: artifact.provider, model: artifact.model, voiceId: artifact.voiceId, firstAudioMs: artifact.firstAudioMs, synthesisMs: artifact.synthesisMs,
@@ -858,7 +858,7 @@ export class FixedLectureService {
     }).catch((error: unknown) => {
       if (controller.signal.aborted || !active()) return;
       runtime.speechAbort = null;
-      if (this.#requireLiveExecution) {
+      if (this.#requireLiveExecution && !["irodori-local","piper-plus"].includes(this.#speechProvider?.provider ?? "")) {
         this.#haltExecution(runtime, `音声を生成できませんでした: ${error instanceof Error ? error.message : "TTS failed"}`);
         return;
       }
@@ -985,7 +985,7 @@ export class FixedLectureService {
     void this.#synthesize(runtime,text,controller,true).then((artifact) => {
       if (controller.signal.aborted || runtime.pendingSupplement?.view.id !== pending.view.id || runtime.state.status !== "BRANCHING") return;
       runtime.speechAbort = null; this.#speechArtifacts.set(artifact.cacheKey, artifact);
-      begin({ mode: "fish-audio", playing: true, epoch, unitId: null, text, startedAt: new Date().toISOString(), durationMs: artifact.provider === "test-tone" ? Math.min(5_000, artifact.durationMs) : artifact.durationMs, audioUrl: `/api/sessions/${encodeURIComponent(runtime.id)}/speech/${artifact.cacheKey}?epoch=${epoch}`, failure: null, ...(artifact.transcriptFormat ? {transcriptFormat:artifact.transcriptFormat} : {}), segments: artifact.segments.map((segment) => ({ ...segment, semanticTargetIds: candidate.focusTargetIds })), provider: artifact.provider, model: artifact.model, voiceId: artifact.voiceId, firstAudioMs: artifact.firstAudioMs, synthesisMs: artifact.synthesisMs });
+      begin({ mode: "audio", playing: true, epoch, unitId: null, text, startedAt: new Date().toISOString(), durationMs: artifact.provider === "test-tone" ? Math.min(5_000, artifact.durationMs) : artifact.durationMs, audioUrl: `/api/sessions/${encodeURIComponent(runtime.id)}/speech/${artifact.cacheKey}?epoch=${epoch}`, failure: null, ...(artifact.transcriptFormat ? {transcriptFormat:artifact.transcriptFormat} : {}), segments: artifact.segments.map((segment) => ({ ...segment, semanticTargetIds: candidate.focusTargetIds })), provider: artifact.provider, model: artifact.model, voiceId: artifact.voiceId, firstAudioMs: artifact.firstAudioMs, synthesisMs: artifact.synthesisMs });
     }).catch((error: unknown) => {
       if (controller.signal.aborted || runtime.pendingSupplement?.view.id !== pending.view.id || runtime.state.status !== "BRANCHING") return;
       runtime.speechAbort = null;
@@ -1025,7 +1025,7 @@ export class FixedLectureService {
     void this.#speechProvider.synthesize({ text: this.#speechText(runtime,text), language: "ja-JP", voiceId: this.#voiceId, dictionaryVersion: dictionaryVersion(runtime.course.pronunciationDictionary) }, { signal: controller.signal }).then((artifact) => {
       if (controller.signal.aborted || runtime.state.epoch !== epoch || runtime.state.status !== "BRANCHING") return;
       runtime.speechAbort = null; this.#speechArtifacts.set(artifact.cacheKey, artifact);
-      begin({ mode: "fish-audio", playing: true, epoch, unitId: null, text, startedAt: new Date().toISOString(), durationMs: artifact.durationMs, audioUrl: `/api/sessions/${encodeURIComponent(runtime.id)}/speech/${artifact.cacheKey}?epoch=${epoch}`, failure: null, ...(artifact.transcriptFormat ? {transcriptFormat:artifact.transcriptFormat} : {}), segments: artifact.segments.map((segment) => ({ ...segment, semanticTargetIds: targetIds })), provider: artifact.provider, model: artifact.model, voiceId: artifact.voiceId, firstAudioMs: artifact.firstAudioMs, synthesisMs: artifact.synthesisMs });
+      begin({ mode: "audio", playing: true, epoch, unitId: null, text, startedAt: new Date().toISOString(), durationMs: artifact.durationMs, audioUrl: `/api/sessions/${encodeURIComponent(runtime.id)}/speech/${artifact.cacheKey}?epoch=${epoch}`, failure: null, ...(artifact.transcriptFormat ? {transcriptFormat:artifact.transcriptFormat} : {}), segments: artifact.segments.map((segment) => ({ ...segment, semanticTargetIds: targetIds })), provider: artifact.provider, model: artifact.model, voiceId: artifact.voiceId, firstAudioMs: artifact.firstAudioMs, synthesisMs: artifact.synthesisMs });
     }).catch((error: unknown) => {
       if (controller.signal.aborted || runtime.state.epoch !== epoch || runtime.state.status !== "BRANCHING") return;
       runtime.speechAbort = null; begin({ ...emptySpeech(epoch), mode: "caption-fallback", playing: true, unitId: null, text, startedAt: new Date().toISOString(), durationMs, segments: [{ text, startMs: 0, endMs: durationMs, semanticTargetIds: targetIds }], failure: error instanceof Error ? error.message : "TTS failed", provider: this.#speechProvider?.provider ?? null, model: this.#speechProvider?.model ?? null, voiceId: this.#voiceId || null });

@@ -40,8 +40,6 @@ jobs:
         if: inputs.job_id != 'preflight'
         env:
           RENDER_AGENT_TOKEN: ${{ secrets.RENDER_AGENT_TOKEN }}
-          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
-          FISH_VOICE_ID: ${{ secrets.FISH_VOICE_ID }}
       - name: Release failed job
         if: (failure() || cancelled()) && inputs.job_id != 'preflight'
         env:

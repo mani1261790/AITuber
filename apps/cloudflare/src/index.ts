@@ -1,7 +1,7 @@
 import {renderExports} from './render-exports';
 import { storageQuotaError } from "./storage-error";
 import { authenticated, issueSession, loginHtml, sameOrigin, sameSecret } from "./auth.ts";
-export type AppEnv = Env & { OPERATOR_PASSWORD: string; RENDER_AGENT_TOKEN?: string; RENDER_DISPATCH_TOKEN?: string; CHATGPT_CLIENT_ID?: string; CHATGPT_CLIENT_SECRET?: string; CHATGPT_REDIRECT_URI?: string; CHATGPT_PLAN_USAGE_ENABLED?: string; FISH_API_KEY?: string; FISH_VOICE_ID?: string; OPENAI_API_KEY?: string; AITUBER_TTS_TEST_MODE?: "tone" | "failure" };
+export type AppEnv = Env & { OPERATOR_PASSWORD: string; RENDER_AGENT_TOKEN?: string; RENDER_DISPATCH_TOKEN?: string; CHATGPT_CLIENT_ID?: string; CHATGPT_CLIENT_SECRET?: string; CHATGPT_REDIRECT_URI?: string; CHATGPT_PLAN_USAGE_ENABLED?: string; OPENAI_API_KEY?: string; AITUBER_TTS_TEST_MODE?: "tone" | "failure" };
 export { LectureRoom } from "./lecture-room";
 const secureHeaders={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-frame-options":"DENY"};
 export default {
@@ -45,6 +45,11 @@ export default {
   // Static Assets resolves directory indexes and canonical URLs itself.
   const response=await env.ASSETS.fetch(request);
   if(path.startsWith("/operator/")){const privateResponse=new Response(response.body,response);privateResponse.headers.set("cache-control","no-store");return privateResponse;}
+  if(response.ok && /^\/tts-v1\/(?:dict[01]\.bin|model[01]\.bin|ort-wasm-simd-threaded\.wasm)$/.test(path)){
+    const asset=new Response(response.body,response);
+    asset.headers.set("cache-control","public, max-age=31536000, immutable");
+    return asset;
+  }
   return response;
  }
 } satisfies ExportedHandler<AppEnv>;

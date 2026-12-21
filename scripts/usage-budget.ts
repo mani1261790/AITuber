@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { BudgetedLlmProvider, BudgetedSpeechProvider, isLocalLlmBaseUrl, type LlmProvider, type OpenAiCompatibleLlmOptions, type TextToSpeechProvider, type UsageScope } from "../packages/providers/dist/index.js";
+import { BudgetedLlmProvider, isLocalLlmBaseUrl, type LlmProvider, type OpenAiCompatibleLlmOptions, type UsageScope } from "../packages/providers/dist/index.js";
 import { ResourceBudgetStore } from "../packages/storage/dist/index.js";
 
 export function createScriptBudget(env: Readonly<Record<string, string | undefined>> = process.env): ResourceBudgetStore {
@@ -15,11 +15,6 @@ export function createScriptBudget(env: Readonly<Record<string, string | undefin
 export function budgetLlm(backing: LlmProvider, budget: ResourceBudgetStore, options: OpenAiCompatibleLlmOptions, scope: UsageScope): LlmProvider {
   const freeLocal = Boolean(options.baseUrl && isLocalLlmBaseUrl(options.baseUrl)); const input = options.inputUsdPerMillionTokens ?? (freeLocal ? 0 : undefined); const output = options.outputUsdPerMillionTokens ?? (freeLocal ? 0 : undefined);
   return new BudgetedLlmProvider({ backing, budget, scope, ...(input !== undefined ? { inputUsdPerMillionTokens: input } : {}), ...(output !== undefined ? { outputUsdPerMillionTokens: output } : {}) });
-}
-
-export function budgetSpeech(backing: TextToSpeechProvider, budget: ResourceBudgetStore, model: string): TextToSpeechProvider {
-  const price = model === "s2.1-pro-free" ? 0 : optionalNumber(process.env.AITUBER_TTS_USD_PER_MILLION_CHARACTERS, "AITUBER_TTS_USD_PER_MILLION_CHARACTERS");
-  return new BudgetedSpeechProvider({ backing, budget, scope: "runtime", ...(price !== undefined ? { usdPerMillionCharacters: price } : {}) });
 }
 
 function optionalNumber(value: string | undefined, name: string): number | undefined { if (!value?.trim()) return undefined; const parsed = Number(value); if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${name} must be a non-negative number`); return parsed; }

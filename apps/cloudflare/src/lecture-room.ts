@@ -1,3 +1,5 @@
+import {BROWSER_TTS} from "@aituber/providers";
+import { courseSpeechRequests } from "../../server/src/course-speech.ts";
 import type {PreparedCourseImport} from '../../server/src/course-authoring-service.ts';
 import {purgeLegacyCatalog,legacyCourseIds} from '../../server/src/catalog-cleanup';
 import {storedPdfResponse} from "./source-response";
@@ -42,7 +44,6 @@ export class LectureRoom extends DurableObject<AppEnv> {
         CHATGPT_CLIENT_ID:env.CHATGPT_CLIENT_ID, CHATGPT_CLIENT_SECRET:env.CHATGPT_CLIENT_SECRET, CHATGPT_REDIRECT_URI:env.CHATGPT_REDIRECT_URI, CHATGPT_PLAN_USAGE_ENABLED:env.CHATGPT_PLAN_USAGE_ENABLED,
         AITUBER_LLM_MODEL:env.LLM_MODEL, AITUBER_LLM_BASE_URL:'https://api.openai.com/v1', AITUBER_LLM_API_KEY:env.OPENAI_API_KEY ?? '',
         AITUBER_LLM_INPUT_USD_PER_MILLION_TOKENS:env.LLM_INPUT_PRICE, AITUBER_LLM_OUTPUT_USD_PER_MILLION_TOKENS:env.LLM_OUTPUT_PRICE,
-        AITUBER_FISH_AUDIO_API_KEY:env.FISH_API_KEY, AITUBER_FISH_AUDIO_VOICE_ID:env.FISH_VOICE_ID, AITUBER_FISH_AUDIO_MODEL:'s2.1-pro-free',
         AITUBER_AUTHORING_DAILY_BUDGET_USD:'2', AITUBER_RUNTIME_DAILY_BUDGET_USD:'2',
       }, () => this.schedule(1000));
       if(existsSync('/data/rooms.json')) this.classrooms.restoreState(JSON.parse(readFileSync('/data/rooms.json','utf8')));
@@ -144,6 +145,25 @@ export class LectureRoom extends DurableObject<AppEnv> {
   private async route(request:Request):Promise<Response> {
     const url=new URL(request.url), path=url.pathname;
     const {lecture,settings,authoring,questions,pedagogy,afterClass}=this.services;
+    if(path.startsWith('/api/tts/')) {
+      if(request.headers.get('x-aituber-surface')!=='operator')return json(403,{error:'forbidden'});
+      const {bridge,rawSpeech}=this.services;
+      if(path==='/api/tts/next' && request.method==='POST')return bridge.poll(request.signal,url.searchParams.has('ready'));
+      const result=path.match(/^\/api\/tts\/jobs\/([a-f0-9-]{36})$/);
+      if(result && ['PUT','DELETE'].includes(request.method))return bridge.complete(result[1],request);
+      if(path==='/api/tts/check' && request.method==='POST'){
+        const sample=await rawSpeech.synthesize({text:'こんにちは。今日は平方完成を一緒に見ていきましょう。',dictionaryVersion:'check-v1',language:'ja-JP',voiceId:BROWSER_TTS.voiceId},{signal:request.signal});
+        return audioResponse(request,sample.audio,sample.mimeType);
+      }
+      if(path==='/api/tts/prepare' && request.method==='POST'){
+        const {courseId,index}=await readJson<{courseId:string;index:number}>(request,4096);
+        const items=courseSpeechRequests(lecture.getCourse(courseId));
+        if(!Number.isSafeInteger(index)||!items[index])return json(400,{error:'invalid_index'});
+        const artifact=await rawSpeech.synthesize(items[index],{signal:request.signal});
+        return json(200,{count:items.length,durationMs:artifact.durationMs});
+      }
+      return json(404,{error:'not_found'});
+    }
     if(path==='/api/operator/snapshot' && request.method==='GET') {
       const session=lecture.getCurrentSession();
       return json(200,{catalog:this.services.packages.getCatalog(),courses:lecture.listCourses(),session,classroom:session?this.classrooms.create(session.id):null,jobs:authoring.list(),mediaPlaybackRevision:2,storageAccountingVersion:2,authoringRevision:5,assessmentRevision:1,supplementRevision:38,authoringFailure:authoring.failure,settings:settings.get()});

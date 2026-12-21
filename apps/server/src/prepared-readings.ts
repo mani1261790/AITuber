@@ -1,3 +1,4 @@
+import {readingRequest} from "./course-speech.ts";
 import {pronunciationSpans,isLatinSpan,isSelectiveReading,isKatakanaReading,toKatakana} from '@aituber/contracts';
 import {LlmProviderError} from '@aituber/providers';
 import type {LlmProvider,SpeechArtifact,SpeechAlignmentSegment,SpeechRequest,TextToSpeechProvider} from '@aituber/providers';
@@ -90,7 +91,7 @@ export class ReadingSpeechProvider implements TextToSpeechProvider {
   const bundled=this.packaged().find(item=>item.text===request.text);
   const prepared:PreparedReading=bundled&&isSelectiveReading(bundled)?{text:bundled.text,parts:bundled.parts.map(part=>({...part}))}:await this.readings.get(request.text,this.dictionary(),options.signal);options.signal.throwIfAborted();
   if(!isSelectiveReading(prepared))throw Error('未変換の英字が残っているため音声を生成できません');
-  const artifact=await this.backing.synthesize({...request,text:prepared.parts.map(part=>part.reading).join(''),dictionaryVersion:digest([request.dictionaryVersion,prepared])},options);
+  const artifact=await this.backing.synthesize(readingRequest(request,prepared),options);
   options.signal.throwIfAborted();return {...artifact,cacheKey:digest([artifact.cacheKey,prepared]),transcriptFormat:'original',segments:alignOriginal(prepared,artifact.segments)};
  }
 }

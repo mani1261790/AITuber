@@ -23,3 +23,6 @@ const requireServer = createRequire(new URL("../apps/server/package.json", impor
 const pdfRoot = dirname(requireServer.resolve("pdfjs-dist/package.json"));
 await cp(join(pdfRoot,"cmaps"),"dist/cloudflare/pdfjs/cmaps",{recursive:true});
 await cp(join(pdfRoot,"standard_fonts"),"dist/cloudflare/pdfjs/standard_fonts",{recursive:true});
+
+const tts=spawnSync(process.execPath,["scripts/build-browser-tts.mjs"],{stdio:"inherit"});
+if(tts.status!==0)process.exit(tts.status??1);

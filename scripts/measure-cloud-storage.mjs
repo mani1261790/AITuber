@@ -14,7 +14,7 @@ config.name='aituber-native-test';delete config.account_id;
 config.main=resolve('scripts/fixtures/storage-meter-worker.ts');
 config.assets.directory=resolve('dist/cloudflare');
 config.alias=Object.fromEntries(Object.entries(config.alias).map(([key,value])=>[key,resolve('apps/cloudflare',value)]));
-config.vars={...config.vars,OPERATOR_PASSWORD:'native-runtime-test-password',FISH_API_KEY:'',FISH_VOICE_ID:'',OPENAI_API_KEY:'',AITUBER_TTS_TEST_MODE:'tone'};
+config.vars={...config.vars,OPERATOR_PASSWORD:'native-runtime-test-password',OPENAI_API_KEY:'',AITUBER_TTS_TEST_MODE:'tone'};
 await writeFile(join(directory,'wrangler.json'),JSON.stringify(config));
 const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
 const base=`http://127.0.0.1:${port}`;

@@ -1,8 +1,9 @@
+import { LocalTts, checkLocalTts } from "./local-tts.ts";
 import { createAssessmentEvaluator } from "./assessment-evaluator.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { AfterClassStore, DataRetentionStore, LearningEvidenceStore, LectureEventStore, LiveSupplementStore, QuestionStore, ResourceBudgetStore } from "@aituber/storage";
-import { BudgetedSpeechProvider, CachedSpeechProvider, FISH_STANDARD_VOICE_ID, FishAudioTtsProvider, IrodoriTtsProvider, TestToneSpeechProvider, type TextToSpeechProvider } from "@aituber/providers";
+import { BudgetedSpeechProvider, CachedSpeechProvider, TEACHER_VOICE, IrodoriTtsProvider, TestToneSpeechProvider, type TextToSpeechProvider } from "@aituber/providers";
 import {VideoExportService} from "./video-export-service.ts";
 import {fileURLToPath} from "node:url";
 import { createApp } from "./app.ts";
@@ -28,8 +29,7 @@ const llmSettingsPath = resolve(process.env.AITUBER_LLM_SETTINGS_PATH ?? join(da
 const authoringPath = resolve(process.env.AITUBER_AUTHORING_PATH ?? join(dataDirectory, "authoring"));
 const ttsCachePath = resolve(process.env.AITUBER_TTS_CACHE_PATH ?? join(dataDirectory, "tts-cache"));
 const playbackUnitMs = Number.parseInt(process.env.AITUBER_FIXED_PLAYBACK_MS ?? "2000", 10);
-const fishApiKey = process.env.AITUBER_FISH_AUDIO_API_KEY ?? "";
-const fishVoiceId = process.env.AITUBER_FISH_AUDIO_VOICE_ID ?? FISH_STANDARD_VOICE_ID;
+const localTts = new LocalTts();
 const ttsTestMode = process.env.AITUBER_TTS_TEST_MODE ?? "";
 const authoringDailyBudgetUsd = optionalNonNegativeNumber(process.env.AITUBER_AUTHORING_DAILY_BUDGET_USD, "AITUBER_AUTHORING_DAILY_BUDGET_USD");
 const runtimeDailyBudgetUsd = optionalNonNegativeNumber(process.env.AITUBER_RUNTIME_DAILY_BUDGET_USD, "AITUBER_RUNTIME_DAILY_BUDGET_USD");
@@ -53,23 +53,19 @@ const dataRetentionStore = new DataRetentionStore(databasePath);
 const dataRetention = new DataRetentionService({ store: dataRetentionStore, cacheDirectories: [ttsCachePath] });
 await dataRetention.purgeNow(); dataRetention.start();
 let speechProvider: TextToSpeechProvider | undefined;
-let voiceId = fishVoiceId;
+let voiceId = TEACHER_VOICE;
 if (ttsTestMode === "tone") {
   speechProvider = new TestToneSpeechProvider(playbackUnitMs);
   voiceId = "voice.test-tone";
 } else if (ttsTestMode === "failure") {
   speechProvider = { provider: "failure-fixture", model: "failure-v1", synthesize: async () => { throw new Error("Injected TTS failure"); } };
   voiceId = "voice.failure-fixture";
-} else if (process.env.AITUBER_TTS_PROVIDER === "irodori") {
-  voiceId = "teacher";
-  speechProvider = new CachedSpeechProvider(new BudgetedSpeechProvider({ backing: new IrodoriTtsProvider({
-    ...(process.env.AITUBER_IRODORI_ENDPOINT ? { endpoint: process.env.AITUBER_IRODORI_ENDPOINT } : {}),
-    ...(process.env.AITUBER_IRODORI_VOICE_REVISION ? { voiceRevision: process.env.AITUBER_IRODORI_VOICE_REVISION } : {}),
-  }), budget: resourceBudgetStore, scope: "runtime", usdPerMillionCharacters: 0 }), ttsCachePath);
-} else if (fishApiKey && fishVoiceId) {
-  const model = process.env.AITUBER_FISH_AUDIO_MODEL ?? "s2.1-pro-free";
-  const price = model === "s2.1-pro-free" ? 0 : optionalNonNegativeNumber(process.env.AITUBER_TTS_USD_PER_MILLION_CHARACTERS, "AITUBER_TTS_USD_PER_MILLION_CHARACTERS");
-  speechProvider = new CachedSpeechProvider(new BudgetedSpeechProvider({ backing: new FishAudioTtsProvider({ apiKey: fishApiKey, model }), budget: resourceBudgetStore, scope: "runtime", ...(price !== undefined ? { usdPerMillionCharacters: price } : {}) }), ttsCachePath);
+} else {
+  if (ttsTestMode) throw new Error("不明な音声テスト設定です。");
+  checkLocalTts();
+  speechProvider = new CachedSpeechProvider(new BudgetedSpeechProvider({
+    backing: new IrodoriTtsProvider(localTts.generate), budget: resourceBudgetStore, scope: "runtime", usdPerMillionCharacters: 0
+  }), ttsCachePath);
 }
 const llmSettings = new LlmSettingsStore(llmSettingsPath, process.env, resourceBudgetStore);
 const preparedArtifacts = new PreparedArtifacts(llmSettingsPath + ".prepared");
@@ -102,6 +98,7 @@ function shutdown() {
   questions.close();
   supplements.close();
   lecture.close();
+  localTts.close();
   server.emit("aituber:shutdown");
   server.close((error) => {
     store.close();

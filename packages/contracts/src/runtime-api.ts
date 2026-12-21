@@ -136,7 +136,7 @@ export interface LiveSupplementView {
 }
 
 export interface SessionSpeechView {
-  readonly mode: "preparing" | "fish-audio" | "caption-fallback" | "test";
+  readonly mode: "preparing" | "audio" | "caption-fallback" | "test";
   readonly playing: boolean;
   readonly epoch: number;
   readonly unitId: string | null;

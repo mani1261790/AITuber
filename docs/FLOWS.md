@@ -70,7 +70,7 @@ flowchart TD
 
 ## 3. 教材作成と自動審査
 
-教材作成は自動化を基本とする。利用者は1つのLLM用APIキーとモデルを設定すればよく、複数のLLM ProviderやAPIキーを要求しない。音声合成にはFish Audio用のキーを別に1つ登録する。同じLLMを使いつつ、生成時の会話履歴を渡さない独立した審査コンテキストと審査用プロンプトで利用可否を判定する。
+教材作成は自動化を基本とする。利用者は1つのLLM用APIキーとモデルを設定すればよく、複数のLLM ProviderやAPIキーを要求しない。音声合成のAPIキーは不要。同じLLMを使いつつ、生成時の会話履歴を渡さない独立した審査コンテキストと審査用プロンプトで利用可否を判定する。
 
 ```mermaid
 flowchart TD
@@ -318,15 +318,7 @@ flowchart LR
 
 ## 13. 音声合成
 
-MVPでもシステム標準音声ではなく、講義に適した外部TTSを使用する。標準はFish Audio `s2.1-pro-free` とし、利用条件を満たす既存のプリセットまたは公開音声を1つ選ぶ。83言語、ストリーミング、音声とテキスト区間のタイムスタンプを利用できるため、字幕、ポインタ、口の動きの同期に使う。実装時に日本語の数式読み、固有名詞、遅延、長文の連続性を実測し、受入条件を満たさない場合だけ比較候補へ切り替える。
-
-比較候補はElevenLabs、OpenAI `gpt-4o-mini-tts`、Google Cloud Text-to-Speechとする。利用者向けに多数のProvider設定を最初から露出せず、内部のTTS契約だけを交換可能にする。
-
-- [Fish Audio Models Overview](https://docs.fish.audio/developer-guide/models-pricing/models-overview)
-- [Fish Audio Stream with Timestamps](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech-stream-with-timestamps)
-- [ElevenLabs Text to Speech](https://elevenlabs.io/docs/overview/capabilities/text-to-speech)
-- [OpenAI GPT-4o Mini TTS](https://developers.openai.com/api/docs/models/gpt-4o-mini-tts)
-- [Google Cloud Text-to-Speech SSML](https://docs.cloud.google.com/text-to-speech/docs/ssml?hl=ja)
+本番は運営ブラウザーのPiper Plusで日本語を合成する。講義と質問への回答には同じ話者を使用する。保存済みの音声は再利用する。ローカル実行時の設定、字幕と復旧方法は[音声の運用と復旧](./audio.md)にまとめる。
 
 ## 14. 授業後の質問処理
 

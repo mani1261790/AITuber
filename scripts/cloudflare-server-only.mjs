@@ -4,7 +4,9 @@ export function serverOnlyConfig(config) {
     throw new Error('Server-only deploy requires the approved AITuber asset binding and worker-first routing.');
   }
   const {assets, ...rest} = structuredClone(config);
-  const {directory: _directory, binding: _binding, ...routing} = assets;
+  const routing = {...assets};
+  delete routing.directory;
+  delete routing.binding;
   return {...rest, unsafe: {
     ...rest.unsafe,
     bindings: [...(rest.unsafe?.bindings ?? []), {name: assets.binding, type: 'assets'}],

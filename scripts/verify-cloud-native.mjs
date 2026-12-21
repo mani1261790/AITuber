@@ -8,13 +8,14 @@ import { createServer } from 'node:net';
 import { japanesePdf } from './fixtures/japanese-pdf.mjs';
 
 // Real workerd + SQLite DO + local R2; never uses Cloudflare credentials or paid APIs.
+const realTts=process.argv.includes('--tts');
 const directory=await mkdtemp(join(tmpdir(),'aituber-worker-test-'));
 const config=JSON.parse(await readFile('apps/cloudflare/wrangler.jsonc','utf8'));
 config.name='aituber-native-test';delete config.account_id;
 config.main=resolve('apps/cloudflare/src/index.ts');
 config.assets.directory=resolve('dist/cloudflare');
 config.alias=Object.fromEntries(Object.entries(config.alias).map(([key,value])=>[key,resolve('apps/cloudflare',value)]));
-config.vars={...config.vars,OPERATOR_PASSWORD:'native-runtime-test-password',FISH_API_KEY:'',FISH_VOICE_ID:'',OPENAI_API_KEY:'',AITUBER_TTS_TEST_MODE:'tone'};
+config.vars={...config.vars,OPERATOR_PASSWORD:'native-runtime-test-password',OPENAI_API_KEY:'',AITUBER_TTS_TEST_MODE:realTts?'':'tone'};
 await writeFile(join(directory,'wrangler.json'),JSON.stringify(config));
 const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
 const base=`http://127.0.0.1:${port}`;
@@ -34,6 +35,36 @@ try{
  assert.equal((await fetch(base+'/_internal/state')).status,404);
  const login=await fetch(base+'/login',{method:'POST',headers:{origin:base,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password:config.vars.OPERATOR_PASSWORD}),redirect:'manual'});assert.equal(login.status,303);cookie=login.headers.get('set-cookie').split(';')[0];
  assert.equal((await fetch(base+'/api/sessions',{method:'POST',headers:{cookie,origin:'https://untrusted.example'},body:'{}'})).status,403);
+ if(realTts){
+   assert.equal((await fetch(base+'/api/tts/next',{method:'POST',headers:{origin:base}})).status,401);
+   const {createRequire}=await import('node:module');
+   const {chromium}=createRequire(new URL('../apps/server/package.json',import.meta.url))('playwright-core');
+   const browser=await chromium.launch({channel:'chrome',headless:true});
+   const sample=async()=>{
+     const response=await fetch(base+'/api/tts/check',{method:'POST',headers:{cookie,origin:base},signal:AbortSignal.timeout(30000)});
+     if(!response.ok)throw Error(await response.text());
+     assert.equal(response.headers.get('content-type'),'audio/wav');
+     const data=Buffer.from(await response.arrayBuffer());
+     assert.equal(data.toString('ascii',0,4),'RIFF');
+     assert.ok(data.length>96000);
+     return data;
+   };
+   let audio;
+   try{
+     const page=await browser.newPage();
+     await page.goto(base+'/login');
+     await page.locator('input[name=password]').fill(config.vars.OPERATOR_PASSWORD);
+     await page.locator('button').first().click();
+     await page.waitForURL('**/operator/');
+     page.on('pageerror',err=>console.error(err.message));
+     page.on('requestfailed',req=>console.error(new URL(req.url()).pathname,req.failure()?.errorText));
+     await page.getByText('日本語音声の準備ができました。',{exact:false}).waitFor({timeout:45000});
+     audio=await sample();
+   }finally{await browser.close();}
+   await stop();await start();
+   assert.deepEqual(await sample(),audio);
+   console.log('PASS: operator login, browser Piper Plus, real WAV, persisted R2 cache after restart without operator.');
+ }else{
  const {courses}=await api('/api/courses');assert.ok(courses.length>0);
  const snapshot=await api('/api/operator/snapshot');assert.deepEqual(snapshot.courses,courses);assert.ok(Array.isArray(snapshot.jobs));assert.ok(snapshot.settings);
  const {session,classroom}=await api('/api/sessions',{coursePackageId:courses[0].id,durationMinutes:5});
@@ -50,5 +81,6 @@ try{
  const persistedJob=(await api(`/api/authoring/jobs/${job.id}`)).job;assert.equal(persistedJob.sourceCount,1);assert.equal(persistedJob.status,'stopped');
  assert.equal((await fetch(base+`/api/classrooms/${classroom.code}/reconnect`,{method:'POST',headers:{origin:base,'content-type':'application/json'},body:JSON.stringify({accessToken:'invalid'})})).status,401);
  console.log('PASS: Worker auth, origin checks, SQLite session, WebSocket, Japanese PDF, job persistence, restart, participant reconnect.');
+ }
 } catch(error){console.error(log.slice(-12000));throw error;}
 finally{await stop();await rm(directory,{recursive:true,force:true});}

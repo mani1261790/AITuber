@@ -30,7 +30,7 @@ pnpm start
 
 同じLANの端末を参加させる場合は、`.env` の `AITUBER_LAN_HOST` をホストのプライベートIPへ変更します。`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、リンクローカル、プライベートIPv6だけを受け付け、ワイルドカードや公開IPは拒否します。ファイアウォールでは教室ポート4311だけを信頼するLANから許可してください。
 
-LLMとFish Audioは、それぞれ[LLM接続](./llm.md)と[音声設定](./audio.md)に従って設定します。APIキーを設定しない状態でも固定3教材と字幕フォールバックで動作を確認できます。
+LLMとIrodoriは、それぞれ[LLM接続](./llm.md)と[音声設定](./audio.md)に従って設定します。APIキーを設定しない状態でも固定3教材と字幕フォールバックで動作を確認できます。
 
 ## アプリとデータを分離する
 
@@ -39,7 +39,7 @@ LLMとFish Audioは、それぞれ[LLM接続](./llm.md)と[音声設定](./audio
 | 領域 | 例 | 内容 |
 |---|---|---|
 | アプリ | `/opt/aituber/app` | Git checkout、依存、ビルド成果物 |
-| 秘密設定 | `/etc/aituber/aituber.env` | LLM・TTS APIキー、モデル、データ位置 |
+| 秘密設定 | `/etc/aituber/aituber.env` | LLM APIキー、モデル、データ位置 |
 | 永続データ | `/var/lib/aituber` | SQLite DB、LLM画面設定、作成教材、TTSキャッシュ、バックアップ |
 
 個人PCでは`$HOME/.config/aituber/aituber.env`と`$HOME/.local/share/aituber`でも構いません。envファイルのパス値には、`$HOME`ではなく実際の絶対パスを書きます。
@@ -52,9 +52,6 @@ AITUBER_CLASSROOM_PORT=4311
 AITUBER_OPERATOR_PORT=4312
 AITUBER_LLM_API_KEY=
 AITUBER_LLM_MODEL=
-AITUBER_FISH_AUDIO_API_KEY=
-AITUBER_FISH_AUDIO_MODEL=s2.1-pro-free
-AITUBER_FISH_AUDIO_VOICE_ID=b2d9d8db057042688a5e318b8f405bc2
 ```
 
 ```sh

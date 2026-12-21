@@ -1,0 +1,16 @@
+AITuber browser narration uses Piper Plus CSS10 Japanese by ayousanz.
+Model and config (unchanged after reassembly)
+https://huggingface.co/ayousanz/piper-plus-css10-ja-6lang/tree/bd0d812d4db9182ecdb907ef074becf9e230c17f
+See MODEL.md. CSS10 Japanese corpus by Kyubyong Park, public domain
+https://github.com/Kyubyong/css10
+Base model by ayousanz https://huggingface.co/ayousanz/piper-plus-base
+https://creativecommons.org/licenses/by/4.0/
+
+Piper Plus 0.9.1 and @piper-plus/g2p 0.5.0
+https://github.com/ayutaz/piper-plus
+Imports rewritten to load from this site. See LICENSE.md,
+THIRD-PARTY-LICENSES.md, g2p/LICENSE.md and g2p/THIRD_PARTY_LICENSES.md.
+
+ONNX Runtime Web 1.31.1 by Microsoft
+https://github.com/microsoft/onnxruntime
+See ORT-LICENSE.txt and ORT-NOTICES.txt.

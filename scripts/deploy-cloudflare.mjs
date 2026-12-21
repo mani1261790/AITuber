@@ -46,7 +46,7 @@ try {
     const env = { ...process.env, CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: accountId, CI: "true" };
     for (const name of ["CLOUDFLARE_API_KEY", "CLOUDFLARE_EMAIL", "CF_API_KEY", "CF_EMAIL", "CF_API_TOKEN", "CF_ACCOUNT_ID"]) delete env[name];
     const secrets = {};
-    for (const name of ["OPERATOR_PASSWORD", "FISH_API_KEY", "FISH_VOICE_ID"]) {
+    for (const name of ["OPERATOR_PASSWORD"]) {
       if (!process.env[name]) throw new Error(`Missing deployment secret: ${name}`);
       secrets[name] = process.env[name];
     }

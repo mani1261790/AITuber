@@ -1,6 +1,8 @@
 import { createSpeechCacheKey, type SpeechArtifact, type SpeechRequest, type TextToSpeechProvider } from "./speech.ts";
 
-export const IRODORI_ANIME_MODEL = "phasefield-audio/Irodori-TTS-v4.1-Anime";
+export const IRODORI_MODEL = "irodori-tts-v5-pdd4:q8:cpu-0.2.1:seed42:pcm48-v1";
+export const TEACHER_VOICE = "teacher-mf-anime:498432f0267ffd50";
+export type SynthesizeWav = (text: string, signal: AbortSignal) => Promise<Uint8Array>;
 
 /** Duration comes from PCM samples, never from estimated Japanese reading speed. */
 export function wavDurationMs(audio: Uint8Array): number {
@@ -22,33 +24,38 @@ export function wavDurationMs(audio: Uint8Array): number {
   return Math.ceil(dataSize / byteRate * 1000);
 }
 
-export class IrodoriTtsProvider implements TextToSpeechProvider {
-  readonly provider = "irodori-local";
+export const BROWSER_TTS = {provider:"piper-plus", model:"css10-ja-6lang-fp16:bd0d812:0.9.1:v1",voiceId:"css10-ja"} as const;
+
+export class WavSpeechProvider implements TextToSpeechProvider {
+  readonly provider: string;
   readonly model: string;
-  readonly #endpoint: string;
-  readonly #fetch: typeof fetch;
-  constructor(options: { endpoint?: string; voiceRevision?: string; fetch?: typeof fetch } = {}) {
-    this.#endpoint = options.endpoint ?? "http://127.0.0.1:4313/v1/audio/speech";
-    this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
-    // Caption, reference audio or sampler changes need a new revision to invalidate cache.
-    this.model = `${IRODORI_ANIME_MODEL}:${options.voiceRevision ?? "teacher-v1"}`;
+  readonly #voice: string;
+  readonly #generate: SynthesizeWav;
+  constructor(generate: SynthesizeWav, profile: {provider:string;model:string;voiceId:string}) {
+    this.#generate = generate;
+    this.provider = profile.provider;
+    this.model = profile.model;
+    this.#voice = profile.voiceId;
   }
-  async synthesize(request: SpeechRequest, options: { signal: AbortSignal }): Promise<SpeechArtifact> {
-    if (!request.text.trim() || request.text.length > 600) throw new Error("Irodori speech must contain 1 to 600 characters");
-    const signal = AbortSignal.any([options.signal, AbortSignal.timeout(180_000)]);
-    const start = performance.now();
-    const response = await this.#fetch(this.#endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: IRODORI_ANIME_MODEL, input: request.text, voice: request.voiceId, response_format: "wav" }), signal });
-    if (!response.ok || !response.body) throw new Error(`Irodori TTS failed with HTTP ${response.status}`);
-    if (!response.headers.get("content-type")?.startsWith("audio/wav")) throw new Error("Expected WAV audio from Irodori");
-    const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let length = 0;
-    try {
-      while (true) { const item = await reader.read(); if (item.done) break; length += item.value.length; if (length > 32_000_000) throw new Error("Irodori audio exceeds size limit"); chunks.push(item.value); }
-    } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+
+  async synthesize(request: SpeechRequest, { signal }: { signal: AbortSignal }): Promise<SpeechArtifact> {
     signal.throwIfAborted();
-    const audio = Buffer.concat(chunks); const durationMs = wavDurationMs(audio); const elapsed = performance.now() - start;
+    if (request.voiceId !== this.#voice) throw new Error("Unknown teacher voice");
+    if (!request.text.trim() || request.text.length > 600) throw new Error("Teacher speech must contain 1 to 600 characters");
+    const start = performance.now();
+    const audio = await this.#generate(request.text, signal);
+    signal.throwIfAborted();
+    const durationMs = wavDurationMs(audio);
+    const elapsed = performance.now() - start;
     return { cacheKey: createSpeechCacheKey({ ...request, provider: this.provider, model: this.model }), provider: this.provider, model: this.model, voiceId: request.voiceId,
       audio, mimeType: "audio/wav", durationMs, firstAudioMs: elapsed, synthesisMs: elapsed,
-      // Irodori has no word alignments: expose an honest utterance-wide subtitle.
+      // No word alignments. Keep the original caption for the whole measured utterance.
       segments: [{ text: request.text, startMs: 0, endMs: durationMs }] };
+  }
+}
+
+export class IrodoriTtsProvider extends WavSpeechProvider {
+  constructor(generate: SynthesizeWav) {
+    super(generate,{provider:"irodori-local",model:IRODORI_MODEL,voiceId:TEACHER_VOICE});
   }
 }

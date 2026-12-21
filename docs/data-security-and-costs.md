@@ -16,7 +16,7 @@ LLMとTTSの実呼出より先にSQLiteで最大利用量と最大費用を予�
 
 費用が0のローカル・無料Providerにも資源上限を適用する。既定値は教材作成LLMが1日100,000,000 token、授業時LLMが10,000,000 token、授業時TTSが1,000,000文字である。LLMの値は実token数ではなく、事前に安全側へ見積もった予約量である。
 
-外部LLMでは入力・出力単価と該当する1日上限の両方が必要である。値がなければ呼出を始めない。Ollamaなどのloopback接続は自動的に0 USD、Fish Audioの`s2.1-pro-free`も0 USDとして扱う。それ以外のFishモデルは文字単価が必要になる。
+外部LLMでは入力・出力単価と該当する1日上限の両方が必要である。値がなければ呼出を始めない。Ollamaなどのloopback接続と、ブラウザー・ローカルCPUで合成する音声は0 USDとして扱う。TTSの文字数上限は引き続き適用する。
 
 ```dotenv
 AITUBER_LLM_INPUT_USD_PER_MILLION_TOKENS=

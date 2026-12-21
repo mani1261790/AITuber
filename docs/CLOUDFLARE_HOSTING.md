@@ -9,7 +9,7 @@ Containersを廃止し、Workers・SQLite Durable Objects・R2へ移行した。
 - Worker: `/login`、管理APIの認証・同一Origin検査、静的配信。
 - SQLite Durable Object `LectureRoom`: 現在の授業、参加コード・参加トークン、質問、教材作成ジョブ、設定、利用量。MVPは単一教室・最大5人。
 - R2 `aituber-state`: 原本PDF・音声キャッシュ・黒板SVG。公開バケットにはしない。
-- 外部LLM/TTS: OpenAI互換APIとFish Audio。ローカルMacでOllama等を常時動かす必要はない。
+- 文章生成はOpenAI互換APIなどを使う。日本語音声は運営ブラウザーで合成し、R2に保存する。[利用手順](./audio.md)を参照。
 
 Containers・Docker・サーバーGPUは不要。SQLite Durable ObjectsはFreeプランにも対応するが、Cloudflareの無料枠、LLM/TTSの料金はそれぞれ別。大量PDF・多数の同時利用を無料で無制限に処理できるという保証ではない。
 
@@ -49,7 +49,7 @@ pnpm cloudflare:deploy
 - `deploy`: GitHub **main** のコードを検証・ビルド・デプロイし、Actionsの完了を待つ。未コミットのローカル変更は送らない。
 - 指定アカウントへのアクセスとWorker名を検証してからリソースを変更する。
 - ローカルにはGitHub CLI認証が必要。CloudflareトークンをGitHubから読み戻すことはしない。
-- Secrets: CLOUDFLARE_API_TOKEN、OPERATOR_PASSWORD、FISH_API_KEY、FISH_VOICE_ID。LLMキーは管理画面で登録できる。
+- Secrets: CLOUDFLARE_API_TOKEN、OPERATOR_PASSWORD。LLMキーは管理画面で登録できる。
 
 初期LLM候補はgpt-6-luna。教材作成・授業のLLM日次予算はそれぞれ$2。キー未設定なら実際のLLM教材生成・質問回答は動かない。APIキー設定後に日本語教材・数式・説明の品質を評価する。料金をモデル変更時に見直す。
 

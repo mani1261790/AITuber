@@ -1,3 +1,4 @@
+import {ensureSpeech,watchSpeech,hosted} from "./browser-tts.ts";
 import {VideoExport} from './video-export.tsx';
 import { MaterialLibrary } from "./material-library.tsx";
 import { materialTitle, isPreviousMaterial, sortMaterials } from "./material-catalog.ts";
@@ -52,6 +53,11 @@ function OperatorApp() {
   const activeJob = jobs.find(job => job.status === "running");
   const job = jobs.find(item => item.id === selectedJobId) ?? activeJob ?? jobs[0];
   const activeSession = Boolean(session && session.status !== "FINISHED");
+  const [speechMessage,setSpeechMessage]=useState("");
+  useEffect(()=>watchSpeech(setSpeechMessage),[]);
+  useEffect(()=>{
+    if (hosted && (activeSession || page==="lecture")) void ensureSpeech().catch(()=>{ /* The status text explains how to retry. */ });
+  },[page,activeSession]);
   const connected = Boolean(settings && (settings.chatgpt ? settings.chatgpt.status === "connected" : settings.apiKeyConfigured || isLocalLlmUrl(settings.baseUrl)));
   const selectedCourse = courses.find(course => course.id === courseId);
 
@@ -138,6 +144,7 @@ function OperatorApp() {
   async function command(command: SessionCommandRequest["command"]) {
     if (!session) return;
     await perform("session", async () => {
+      if(command==="resume")await ensureSpeech();
       const result = await fetchJson<{session: FixedSessionView; classroom: ClassroomRoomView}>(`/api/sessions/${encodeURIComponent(session.id)}/commands`, post({command}));
       setSession(result.session); setClassroom(result.classroom);
     });
@@ -145,6 +152,7 @@ function OperatorApp() {
   async function startLecture() {
     if (activeSession || !connected || !validDuration(duration)) return;
     await perform("session", async () => {
+      await ensureSpeech();
       const result = await fetchJson<{session: FixedSessionView; classroom: ClassroomRoomView}>("/api/sessions", post({coursePackageId: courseId, durationMinutes: duration}));
       setSession(result.session); setClassroom(result.classroom); setNotice("講義を開始しました。進行パネルから一時停止できます。");
     });
@@ -166,6 +174,7 @@ function OperatorApp() {
       {(page === "materials" || page === "history") && <nav className="material-nav" aria-label="教材メニュー"><a href="#/materials" aria-current={page === "materials" ? "page" : undefined}>利用できる教材</a><a href="#/history" aria-current={page === "history" ? "page" : undefined}>作成履歴{activeJob ? "（作成中）" : ""}</a><a className="button primary" href="#/new">新しい教材を作成</a></nav>}
 
       {page === "editor" && <PackageEditor key={window.location.hash} id={decodeURIComponent(window.location.hash.slice("#/editor/".length))} />}
+      {(page==="lecture" || activeSession) && speechMessage && <p role="status" className="muted">{(page==="lecture" || activeSession) && speechMessage}</p>}
       {syncError && <div className="message warning" role="alert"><strong>状態を確認できません</strong><p>{syncError} 接続が戻るまで、表示は前回取得時の状態です。</p></div>}
       {error && <div className="message danger" role="alert"><strong>操作を完了できませんでした</strong><p>{error}</p><button className="text-button" onClick={() => setError(null)}>閉じる</button></div>}
       {notice && <div className="message success" role="status">{notice}</div>}

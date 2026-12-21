@@ -53,7 +53,7 @@ describe("FixedLectureService", () => {
     service.close();const course=structuredClone(quadraticFunctionsFixture) as import('@aituber/contracts').CoursePackage;
     const question=course.assessments[0]!;course.assessments=[question];course.schedule.orderedItemIds=[question.id,...course.schedule.orderedUnitIds];
     const synthesize=vi.fn((_request:unknown,options:{signal?:AbortSignal})=>new Promise<SpeechArtifact>((_resolve,reject)=>options.signal?.addEventListener('abort',()=>reject(Error('aborted')))));
-    const provider={provider:'fish-audio',model:'test',synthesize} as TextToSpeechProvider;
+    const provider={provider:'irodori-local',model:'test',synthesize} as TextToSpeechProvider;
     service=new FixedLectureService({store,courses:[course],speechProvider:provider,voiceId:'test'});
     const {id}=service.createSession({coursePackageId:course.id,durationMinutes:course.durationMinutes});
     const introSignal=synthesize.mock.calls[0]![1].signal!;
@@ -190,7 +190,7 @@ describe("FixedLectureService", () => {
     service = new FixedLectureService({ store, courses: [quadraticFunctionsFixture], playbackUnitMs: 100, speechProvider: provider, voiceId: "voice.standard" });
     const started = service.createSession({ coursePackageId: quadraticFunctionsFixture.id, durationMinutes: 6 });
     expect(started.speech.mode).toBe("preparing");
-    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("fish-audio"));
+    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("audio"));
 
     const speaking = service.getSession(started.id);
     expect(speaking.speech.segments[0]?.semanticTargetIds).toEqual(["target.math.vertex-form"]);
@@ -199,7 +199,7 @@ describe("FixedLectureService", () => {
     service.command(started.id, { command: "pause" });
     expect(() => service.getSpeechAudio(started.id, speaking.epoch, cacheKey)).toThrow("no longer active");
     service.command(started.id, { command: "resume" });
-    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("fish-audio"));
+    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("audio"));
     vi.advanceTimersByTime(300);
     expect(service.getSession(started.id).progress.completed).toBe(1);
     expect(service.getSession(started.id).speech.audioUrl).toBeNull();
@@ -259,7 +259,7 @@ describe("FixedLectureService", () => {
   it("serves an in-flight audio request briefly when a same-epoch supplement interrupts playback", async () => {
     service.close(); service = new FixedLectureService({ store, courses: [quadraticFunctionsFixture], playbackUnitMs: 100, speechProvider: fixedProvider(), voiceId: "voice.standard" });
     const started = service.createSession({ coursePackageId: quadraticFunctionsFixture.id, durationMinutes: 6 });
-    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("fish-audio"));
+    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("audio"));
     const speaking = service.getSession(started.id); const cacheKey = speaking.speech.audioUrl!.split("/").at(-1)!.split("?")[0]!;
     const origin = service.captureSupplementOrigin(started.id, "target.math.vertex-form");
     const view: LiveSupplementView = { id: "supplement.browser-race", questionId: "question.browser-race", status: "preparing", attempt: 0, origin, candidate: null, failure: null, adoptedAt: new Date().toISOString(), firstAudioAt: null };
@@ -270,7 +270,7 @@ describe("FixedLectureService", () => {
   it("serves a completed unit artifact briefly for an in-flight browser request", async () => {
     service.close(); service = new FixedLectureService({ store, courses: [quadraticFunctionsFixture], playbackUnitMs: 100, speechProvider: fixedProvider(), voiceId: "voice.standard" });
     const started = service.createSession({ coursePackageId: quadraticFunctionsFixture.id, durationMinutes: 6 });
-    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("fish-audio"));
+    await vi.waitFor(() => expect(service.getSession(started.id).speech.mode).toBe("audio"));
     const speaking = service.getSession(started.id); const cacheKey = speaking.speech.audioUrl!.split("/").at(-1)!.split("?")[0]!;
     vi.advanceTimersByTime(300);
     expect([...service.getSpeechAudio(started.id, speaking.epoch, cacheKey).audio]).toEqual([1, 2, 3]);

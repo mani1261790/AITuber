@@ -2,8 +2,6 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "@aituber/runtime-platform/files-async";
 import { join } from "node:path";
 
-export const FISH_STANDARD_VOICE_ID = "b2d9d8db057042688a5e318b8f405bc2";
-
 export interface SpeechRequest {
   readonly text: string;
   readonly language: string;
@@ -60,8 +58,10 @@ export class CachedSpeechProvider implements TextToSpeechProvider {
   }
 
   async synthesize(request: SpeechRequest, options: { signal: AbortSignal }): Promise<SpeechArtifact> {
+    options.signal.throwIfAborted();
     const key = createSpeechCacheKey({ provider: this.provider, model: this.model, voiceId: request.voiceId, dictionaryVersion: request.dictionaryVersion, language: request.language, text: request.text });
     const cached = await this.#read(key);
+    options.signal.throwIfAborted();
     if (cached) return cached;
     const artifact = await this.#backing.synthesize(request, options);
     if (artifact.cacheKey !== key) throw new TypeError("Speech provider returned an unexpected cache key");
@@ -85,20 +85,14 @@ export class CachedSpeechProvider implements TextToSpeechProvider {
         readFile(join(this.#directory, `${key}.audio`)),
       ]);
       const parsed = JSON.parse(metadata) as Omit<SpeechArtifact, "audio"> & { synthesisMs?: number };
+      if (parsed.cacheKey !== key || !audio.length) return null;
+      if (["irodori-local","piper-plus"].includes(parsed.provider) && (audio.length < 45 || audio.readUInt32LE(4) + 8 !== audio.length || audio.readUInt32LE(40) + 44 !== audio.length)) return null;
       return { ...parsed, durationMs: Math.max(parsed.durationMs, opusDurationMs(audio) ?? 0), synthesisMs: parsed.synthesisMs ?? parsed.firstAudioMs, audio };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("Speech cache read unavailable; generating audio.");
       return null;
     }
   }
-}
-
-interface FishSseEvent {
-  audio_base64: string;
-  content: string;
-  chunk_seq: number;
-  chunk_audio_offset_sec: number;
-  alignment: { audio_duration: number; segments: { text: string; start: number; end: number }[] } | null;
 }
 
 // RFC 7845 section 4.3: Opus granule positions count 48 kHz samples.
@@ -124,67 +118,6 @@ export function opusDurationMs(audio: Uint8Array): number | null {
   return Math.ceil([...streams.values()].reduce((total, stream) => total + Math.max(0, Number(stream.end) - stream.skip) / 48, 0));
 }
 
-export class FishAudioTtsProvider implements TextToSpeechProvider {
-  readonly provider = "fish-audio";
-  readonly model: string;
-  readonly #apiKey: string;
-  readonly #endpoint: string;
-  readonly #fetch: typeof fetch;
-
-  constructor(options: { apiKey: string; model?: string; endpoint?: string; fetch?: typeof fetch }) {
-    if (!options.apiKey) throw new TypeError("Fish Audio API key is required");
-    this.#apiKey = options.apiKey;
-    this.model = options.model ?? "s2.1-pro-free";
-    this.#endpoint = options.endpoint ?? "https://api.fish.audio/v1/tts/stream/with-timestamp";
-    this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
-  }
-
-  async synthesize(request: SpeechRequest, options: { signal: AbortSignal }): Promise<SpeechArtifact> {
-    if (!request.text.trim()) throw new TypeError("Speech text is required");
-    const cacheKey = createSpeechCacheKey({ provider: this.provider, model: this.model, voiceId: request.voiceId, dictionaryVersion: request.dictionaryVersion, language: request.language, text: request.text });
-    const requestedAt = performance.now();
-    const response = await this.#fetch(this.#endpoint, {
-      method: "POST",
-      headers: { authorization: `Bearer ${this.#apiKey}`, "content-type": "application/json", model: this.model },
-      body: JSON.stringify({
-        text: request.text,
-        reference_id: request.voiceId,
-        format: "opus",
-        sample_rate: 48_000,
-        latency: "normal",
-        normalize: true,
-        chunk_length: 300,
-      }),
-      signal: options.signal,
-    });
-    if (!response.ok || !response.body) throw new Error(`Fish Audio TTS failed with HTTP ${response.status}`);
-
-    const audioChunks: Uint8Array[] = [];
-    const alignments = new Map<number, FishSseEvent>();
-    let firstAudioMs = -1;
-    for await (const event of parseFishAudioSse(response.body)) {
-      if (event.audio_base64) {
-        if (firstAudioMs < 0) firstAudioMs = Math.max(0, performance.now() - requestedAt);
-        audioChunks.push(Buffer.from(event.audio_base64, "base64"));
-      }
-      if (event.alignment) alignments.set(event.chunk_seq, event);
-    }
-    if (audioChunks.length === 0) throw new Error("Fish Audio returned no audio");
-    const segments = [...alignments.values()].sort((a, b) => a.chunk_seq - b.chunk_seq).flatMap((event) =>
-      event.alignment!.segments.map((segment) => ({
-        text: segment.text,
-        startMs: Math.round((event.chunk_audio_offset_sec + segment.start) * 1_000),
-        endMs: Math.round((event.chunk_audio_offset_sec + segment.end) * 1_000),
-      })),
-    );
-    const alignmentDuration = [...alignments.values()].reduce((total, event) => Math.max(total, event.chunk_audio_offset_sec + (event.alignment?.audio_duration ?? 0)), 0);
-    const audio = concatBytes(audioChunks);
-    const durationMs = Math.max(250, ...segments.map(segment => segment.endMs), Math.round(alignmentDuration * 1_000), opusDurationMs(audio) ?? 0);
-    const synthesisMs = Math.max(firstAudioMs, performance.now() - requestedAt);
-    return { cacheKey, provider: this.provider, model: this.model, voiceId: request.voiceId, mimeType: "audio/ogg; codecs=opus", audio, segments, durationMs, firstAudioMs, synthesisMs };
-  }
-}
-
 export class TestToneSpeechProvider implements TextToSpeechProvider {
   readonly provider = "test-tone";
   readonly model = "sine-wave-v1";
@@ -200,45 +133,6 @@ export class TestToneSpeechProvider implements TextToSpeechProvider {
       durationMs: this.durationMs, firstAudioMs: 0, synthesisMs: 0,
     };
   }
-}
-
-export async function* parseFishAudioSse(stream: ReadableStream<Uint8Array>): AsyncGenerator<FishSseEvent> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done }).replaceAll("\r\n", "\n");
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary >= 0) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
-        if (data && data !== "[DONE]") yield validateFishEvent(JSON.parse(data) as unknown);
-        boundary = buffer.indexOf("\n\n");
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) {
-      const data = buffer.trim().replace(/^data:\s*/, "");
-      if (data && data !== "[DONE]") yield validateFishEvent(JSON.parse(data) as unknown);
-    }
-  } finally { reader.releaseLock(); }
-}
-
-function validateFishEvent(value: unknown): FishSseEvent {
-  if (!value || typeof value !== "object") throw new TypeError("Invalid Fish Audio SSE event");
-  const event = value as Partial<FishSseEvent>;
-  if (typeof event.audio_base64 !== "string" || typeof event.content !== "string" || !Number.isInteger(event.chunk_seq) || typeof event.chunk_audio_offset_sec !== "number") throw new TypeError("Invalid Fish Audio SSE event");
-  return event as FishSseEvent;
-}
-
-function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
-  const result = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
-  let offset = 0;
-  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
-  return result;
 }
 
 function createToneWav(durationMs: number): Uint8Array {

@@ -1,3 +1,4 @@
+import {courseSpeechRequests,teacherKey} from '../../server/src/course-speech';
 import type {AppEnv} from './index';
 import {sameSecret} from './auth';
 import type {ReadonlyCoursePackage} from '@aituber/contracts';
@@ -19,11 +20,18 @@ export async function renderExports(request:Request,env:AppEnv,agent=false,dispa
   if(!course)return json({error:'package_missing'},404);
   return await save(job)?json({job,course:await course.json()}):json({error:'conflict'},409);
  }
- const agentMatch=path.match(/^\/api\/render-agent\/(export\.[a-f0-9-]{36})\/(status|source|file)$/);
+ const agentMatch=path.match(/^\/api\/render-agent\/(export\.[a-f0-9-]{36})\/(status|source|file|speech)$/);
  if(agentMatch&&agent){
   const [,id,action]=agentMatch;if(!current||current.id!==id)return json({error:'unknown_job'},404);
   if(action==='status'&&request.method==='GET')return json({job:current});
   if(terminal(current))return json({job:current},409);
+  if(action==='speech'&&request.method==='GET'){
+   const key=new URL(request.url).searchParams.get('key');
+   const course=await (await bucket.get('render/packages/'+id))!.json<ReadonlyCoursePackage>();
+   if(!key||!courseSpeechRequests(course).some(item=>teacherKey(item)===key))return json({error:'unknown_speech'},404);
+   const object=await bucket.get('tts-cache/'+key+'.audio');
+   return object?new Response(object.body,{headers:{'content-type':'audio/wav','cache-control':'no-store'}}):json({error:'speech_missing'},404);
+  }
   if(action==='source'&&request.method==='GET'){
    const course=await (await bucket.get(`render/packages/${id}`))!.json<ReadonlyCoursePackage>();const source=course.sources.find(s=>s.id===new URL(request.url).searchParams.get('id')&&s.kind==='pdf');if(!source)return json({error:'unknown_source'},404);
    const object=await bucket.get('sources/'+source.contentHash.slice(7));return object?new Response(object.body,{headers:{'content-type':'application/pdf'}}):json({error:'source_missing'},404);
@@ -51,6 +59,19 @@ export async function renderExports(request:Request,env:AppEnv,agent=false,dispa
    const {courseId}=await read<{courseId:string}>(request);if(typeof courseId!=='string')return json({error:'invalid_course'},400);
    const response=await env.ROOM.getByName('classroom-v1').fetch(new Request(new URL('/api/render-package/'+encodeURIComponent(courseId),request.url),{headers:{'x-aituber-surface':'operator'}}));if(!response.ok)return response;
    const {course}=await response.json<{course:ReadonlyCoursePackage}>();if(!course.performance||course.durationMinutes>30)return json({message:'台本を保存した30分以内の教材を指定してください。'},400);
+   // Avoid one R2 request per line for longer lectures.
+   const missing=new Set(courseSpeechRequests(course).map(item=>'tts-cache/'+teacherKey(item)+'.audio'));
+   if(missing.size<=12){
+     for(const key of missing)if(await bucket.head(key))missing.delete(key);
+   }else{
+     let cursor:string|undefined;
+     do {
+       const page:R2Objects=await bucket.list({prefix:'tts-cache/',limit:1000,...(cursor?{cursor}:{})});
+       for(const object of page.objects)missing.delete(object.key);
+       cursor=page.truncated?page.cursor:undefined;
+     }while(cursor && missing.size);
+   }
+   if(missing.size)return json({message:'音声が未準備です。運営画面からもう一度書き出してください。'},409);
    const now=new Date().toISOString(),job:Job={id:'export.'+crypto.randomUUID(),courseId:course.id,title:course.title,status:'queued',frames:0,createdAt:now,updatedAt:now};
    await bucket.put(`render/packages/${job.id}`,JSON.stringify(course));if(!await save(job))return json({message:'別の書き出しが開始されました。'},409);
    try{

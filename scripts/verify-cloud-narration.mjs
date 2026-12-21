@@ -10,3 +10,6 @@ if (!source.includes(expected) || source.includes('画面下の問題を読ん�
   throw new Error('Deployed assessment narration does not match the corrected default.');
 }
 console.log('Verified deployed assessment narration: location-independent instructions.');
+
+if(!source.includes('css10-ja-6lang-fp16:') || source.includes('api.fish.audio'))throw new Error('Unexpected deployed TTS provider.');
+console.log('Verified deployed browser TTS provider.');

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {VideoExportService} from '../apps/server/dist/video-export-service.js';
-import {CachedSpeechProvider,FishAudioTtsProvider} from '../packages/providers/dist/index.js';
+import {WavSpeechProvider,BROWSER_TTS} from '../packages/providers/dist/index.js';
+import {teacherKey} from '../apps/server/dist/course-speech.js';
 const id=process.env.RENDER_JOB_ID;
 if(!/^export\.[a-f0-9-]{36}$/.test(id??''))throw Error('Invalid job');
 const root=process.cwd(), directory=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'aituber-'));
@@ -16,7 +17,15 @@ let service,local;
 try{
  const {course}=await claim.json(),sources=new Map();
  for(const s of course.sources.filter(s=>s.kind==='pdf'))sources.set(s.contentHash,new Uint8Array(await(await checked('source?id='+encodeURIComponent(s.id))).arrayBuffer()));
- service=new VideoExportService({directory:path.join(directory,'jobs'),repo:root,getCourse:()=>course,readSource:hash=>sources.get(hash),speech:new CachedSpeechProvider(new FishAudioTtsProvider({apiKey:process.env.FISH_API_KEY}),path.join(directory,'audio')),voiceId:process.env.FISH_VOICE_ID});
+ // Only use the operator-prepared WAV for this exact script, dictionary and voice.
+ const speech={
+   ...BROWSER_TTS,
+   async synthesize(input,options){
+     const generate=async()=>new Uint8Array(await(await checked('speech?key='+teacherKey(input))).arrayBuffer());
+     return new WavSpeechProvider(generate,BROWSER_TTS).synthesize(input,options);
+   }
+ };
+ service=new VideoExportService({directory:path.join(directory,'jobs'),repo:root,getCourse:()=>course,readSource:hash=>sources.get(hash),speech,voiceId:BROWSER_TTS.voiceId});
  local=service.start(course.id).id;
  for(;;){
   const remote=await(await checked('status')).json();if(remote.job.status==='cancelled'){service.cancel(local);break;}
