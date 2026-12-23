@@ -148,7 +148,12 @@ export class LectureRoom extends DurableObject<AppEnv> {
     if(path.startsWith('/api/tts/')) {
       if(request.headers.get('x-aituber-surface')!=='operator')return json(403,{error:'forbidden'});
       const {bridge,rawSpeech}=this.services;
-      if(path==='/api/tts/next' && request.method==='POST')return bridge.poll(request.signal,url.searchParams.has('ready'));
+      if(path==='/api/tts/next' && request.method==='POST'){
+        const ready=url.searchParams.has('ready');
+        // A tab from the old release must never supply a different voice to this cache.
+        if(!ready && url.searchParams.get('voice')!=='teacher-v2')return json(426,{error:'reload_operator'});
+        return bridge.poll(request.signal,ready);
+      }
       const result=path.match(/^\/api\/tts\/jobs\/([a-f0-9-]{36})$/);
       if(result && ['PUT','DELETE'].includes(request.method))return bridge.complete(result[1],request);
       if(path==='/api/tts/check' && request.method==='POST'){

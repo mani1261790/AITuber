@@ -13,16 +13,17 @@ async function request(path,method='POST',body) {
 async function run() {
   const generate=await initialize();
   const handshake=await request('next?ready=1');
-  if(!handshake.ok || (await handshake.json()).model!=='css10-ja-6lang-fp16:bd0d812:0.9.1:v1')throw new Error('version');
+  if(!handshake.ok || (await handshake.json()).model!=='irodori-v5-pdd4:q8:wasm:seed42:pcm48-v2')throw new Error('version');
   postMessage('ready');
   let disconnected=false;
   for(;;) {
     try {
-      const next=await request('next');
+      const next=await request('next?voice=teacher-v2');
       if(next.status===409){await delay(2500);continue;}
       if(!next.ok)throw new Error('poll');
       if(disconnected){postMessage('ready');disconnected=false;}
       const job=await next.json();
+      if(job && job.model!=='irodori-v5-pdd4:q8:wasm:seed42:pcm48-v2')throw Error('version');
       if(!job)continue;
       const path='jobs/'+encodeURIComponent(job.id);
       let wav;
@@ -31,11 +32,11 @@ async function run() {
       const result=await request(path,'PUT',wav);
       if(!result.ok && result.status!==410) throw new Error('upload');
     } catch(error) {
-      if(error.message==='login')throw error;
+      if(['login','version'].includes(error.message))throw error;
       disconnected=true;
       postMessage('retry');
       await delay(2000);
     }
   }
 }
-run().catch(error=>postMessage(error.message==='login'?'login':'failed'));
+run().catch(error=>postMessage(error.name==='QuotaExceededError'?'storage':['login','unsupported','version'].includes(error.message)?error.message:'failed'));

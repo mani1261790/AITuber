@@ -1,16 +1,15 @@
-AITuber browser narration uses Piper Plus CSS10 Japanese by ayousanz.
-Model and config (unchanged after reassembly)
-https://huggingface.co/ayousanz/piper-plus-css10-ja-6lang/tree/bd0d812d4db9182ecdb907ef074becf9e230c17f
-See MODEL.md. CSS10 Japanese corpus by Kyubyong Park, public domain
-https://github.com/Kyubyong/css10
-Base model by ayousanz https://huggingface.co/ayousanz/piper-plus-base
-https://creativecommons.org/licenses/by/4.0/
+AITuber Japanese teacher voice / Irodori-TTS v5 Small PDD 4-step
+Irodori-TTS and codec by Aratako, PDD by DeNA, GGUF by sakasegawa
+https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-4step
+https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF/tree/555e378bc9b97d75ea17888bfc2c03dcd256d479
+Unmodified weights in selected byte ranges. See LICENSE-MIT and LICENSE-APACHE-2.0.
+Teacher voice encoded with irodori-cpu v0.2.1 from teacher-mf-anime/reference.wav.
 
-Piper Plus 0.9.1 and @piper-plus/g2p 0.5.0
-https://github.com/ayutaz/piper-plus
-Imports rewritten to load from this site. See LICENSE.md,
-THIRD-PARTY-LICENSES.md, g2p/LICENSE.md and g2p/THIRD_PARTY_LICENSES.md.
-
-ONNX Runtime Web 1.31.1 by Microsoft
-https://github.com/microsoft/onnxruntime
-See ORT-LICENSE.txt and ORT-NOTICES.txt.
+WebAssembly runtime derived from GitHub30/irodori-opus55
+https://github.com/GitHub30/irodori-opus55/tree/c4e158469948e71b38f3c87b8b786f687c30d486
+based on nyosegawa/irodori-cpu, Copyright 2026 Sakasegawa.
+https://github.com/nyosegawa/irodori-cpu
+The original WebAssembly port changes are in MODIFICATIONS.md.
+AITuber added PDD4 support in dit.cpp, dit.h, options.cpp, sampler.cpp,
+synthesizer.cpp and synthesizer.h (pdd4.patch), adapting the schedule
+and output heads of irodori-cpu v0.2.1. Apache License 2.0.

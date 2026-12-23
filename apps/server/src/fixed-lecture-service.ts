@@ -126,7 +126,7 @@ export class FixedLectureService {
   }
 
   #waitForSpeech(runtime: RuntimeSession, speech: FixedSessionView["speech"], complete: () => void) {
-    const delay = Math.max(1,speech.durationMs)+(["irodori-local","piper-plus"].includes(speech.provider ?? "") ? 850 : 0);
+    const delay = Math.max(1,speech.durationMs)+(["irodori-local","irodori-browser"].includes(speech.provider ?? "") ? 850 : 0);
     this.#playbackDeadlines.set(runtime,{deadline: Date.now()+delay,maxDeadline:Date.now()+delay+30_000,complete,audioUrl:speech.audioUrl,epoch:speech.epoch});
     runtime.timer = this.#requireLiveExecution && speech.audioUrl
       ? setTimeout(()=>this.#haltExecution(runtime,"音声の再生開始を確認できませんでした。教室で音声を有効にして再開してください。"),30_000)
@@ -858,7 +858,7 @@ export class FixedLectureService {
     }).catch((error: unknown) => {
       if (controller.signal.aborted || !active()) return;
       runtime.speechAbort = null;
-      if (this.#requireLiveExecution && !["irodori-local","piper-plus"].includes(this.#speechProvider?.provider ?? "")) {
+      if (this.#requireLiveExecution && !["irodori-local","irodori-browser"].includes(this.#speechProvider?.provider ?? "")) {
         this.#haltExecution(runtime, `音声を生成できませんでした: ${error instanceof Error ? error.message : "TTS failed"}`);
         return;
       }

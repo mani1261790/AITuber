@@ -86,7 +86,7 @@ export class CachedSpeechProvider implements TextToSpeechProvider {
       ]);
       const parsed = JSON.parse(metadata) as Omit<SpeechArtifact, "audio"> & { synthesisMs?: number };
       if (parsed.cacheKey !== key || !audio.length) return null;
-      if (["irodori-local","piper-plus"].includes(parsed.provider) && (audio.length < 45 || audio.readUInt32LE(4) + 8 !== audio.length || audio.readUInt32LE(40) + 44 !== audio.length)) return null;
+      if (["irodori-local","irodori-browser"].includes(parsed.provider) && (audio.length < 45 || audio.readUInt32LE(4) + 8 !== audio.length || audio.readUInt32LE(40) + 44 !== audio.length)) return null;
       return { ...parsed, durationMs: Math.max(parsed.durationMs, opusDurationMs(audio) ?? 0), synthesisMs: parsed.synthesisMs ?? parsed.firstAudioMs, audio };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("Speech cache read unavailable; generating audio.");

@@ -24,7 +24,7 @@ export function wavDurationMs(audio: Uint8Array): number {
   return Math.ceil(dataSize / byteRate * 1000);
 }
 
-export const BROWSER_TTS = {provider:"piper-plus", model:"css10-ja-6lang-fp16:bd0d812:0.9.1:v1",voiceId:"css10-ja"} as const;
+export const BROWSER_TTS = {provider:"irodori-browser", model:"irodori-v5-pdd4:q8:wasm:seed42:pcm48-v2",voiceId:TEACHER_VOICE} as const;
 
 export class WavSpeechProvider implements TextToSpeechProvider {
   readonly provider: string;

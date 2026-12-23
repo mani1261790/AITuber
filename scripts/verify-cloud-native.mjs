@@ -37,6 +37,7 @@ try{
  assert.equal((await fetch(base+'/api/sessions',{method:'POST',headers:{cookie,origin:'https://untrusted.example'},body:'{}'})).status,403);
  if(realTts){
    assert.equal((await fetch(base+'/api/tts/next',{method:'POST',headers:{origin:base}})).status,401);
+   assert.equal((await fetch(base+'/api/tts/next',{method:'POST',headers:{cookie,origin:base}})).status,426);
    const {createRequire}=await import('node:module');
    const {chromium}=createRequire(new URL('../apps/server/package.json',import.meta.url))('playwright-core');
    const browser=await chromium.launch({channel:'chrome',headless:true});
@@ -58,12 +59,20 @@ try{
      await page.waitForURL('**/operator/');
      page.on('pageerror',err=>console.error(err.message));
      page.on('requestfailed',req=>console.error(new URL(req.url()).pathname,req.failure()?.errorText));
-     await page.getByText('日本語音声の準備ができました。',{exact:false}).waitFor({timeout:45000});
+     assert.equal(await page.evaluate(()=>globalThis.crossOriginIsolated),true);
+     await page.getByRole('button',{name:'先生の声を試す'}).click();
+     await page.getByText('日本語音声の準備ができました。',{exact:false}).waitFor({timeout:240000});
+     const player=page.locator('audio[controls]');
+     await player.waitFor({timeout:120000});
+     await player.evaluate(async el=>{el.muted=true;await el.play();});
+     await page.waitForFunction(()=>globalThis.document.querySelector('audio')?.ended,null,{timeout:15000});
      audio=await sample();
+     assert.equal(audio.readUInt32LE(24),48000);
+     assert.ok(audio.length>370000 && audio.length<520000);
    }finally{await browser.close();}
    await stop();await start();
    assert.deepEqual(await sample(),audio);
-   console.log('PASS: operator login, browser Piper Plus, real WAV, persisted R2 cache after restart without operator.');
+   console.log('PASS: operator login, browser Irodori PDD4, real WAV, persisted R2 cache after restart without operator.');
  }else{
  const {courses}=await api('/api/courses');assert.ok(courses.length>0);
  const snapshot=await api('/api/operator/snapshot');assert.deepEqual(snapshot.courses,courses);assert.ok(Array.isArray(snapshot.jobs));assert.ok(snapshot.settings);

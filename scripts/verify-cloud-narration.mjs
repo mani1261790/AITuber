@@ -11,5 +11,5 @@ if (!source.includes(expected) || source.includes('画面下の問題を読ん�
 }
 console.log('Verified deployed assessment narration: location-independent instructions.');
 
-if(!source.includes('css10-ja-6lang-fp16:') || source.includes('api.fish.audio'))throw new Error('Unexpected deployed TTS provider.');
+if(!source.includes('irodori-v5-pdd4:q8:wasm:seed42:pcm48-v2') || source.includes('api.fish.audio'))throw new Error('Unexpected deployed TTS provider.');
 console.log('Verified deployed browser TTS provider.');

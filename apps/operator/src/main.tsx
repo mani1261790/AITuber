@@ -1,4 +1,4 @@
-import {ensureSpeech,watchSpeech,hosted} from "./browser-tts.ts";
+import {ensureSpeech,watchSpeech,hosted,prepareAudio} from "./browser-tts.ts";
 import {VideoExport} from './video-export.tsx';
 import { MaterialLibrary } from "./material-library.tsx";
 import { materialTitle, isPreviousMaterial, sortMaterials } from "./material-catalog.ts";
@@ -53,10 +53,29 @@ function OperatorApp() {
   const activeJob = jobs.find(job => job.status === "running");
   const job = jobs.find(item => item.id === selectedJobId) ?? activeJob ?? jobs[0];
   const activeSession = Boolean(session && session.status !== "FINISHED");
+  const [voiceSample,setVoiceSample]=useState("");
+  const [preparing,setPreparing]=useState("");
+  useEffect(()=>()=>{if(voiceSample)URL.revokeObjectURL(voiceSample);},[voiceSample]);
+  async function previewVoice(){
+    await perform("session",async()=>{
+      await ensureSpeech();
+      const audio=await fetch("/api/tts/check",{method:"POST"});
+      if(!audio.ok)throw Error("先生の音声を取得できません。もう一度お試しください。");
+      setVoiceSample(URL.createObjectURL(await audio.blob()));
+    });
+  }
+  async function warmLecture(){
+    await perform("session",async()=>{
+      try {
+        await prepareAudio(courseId,setPreparing);
+        setNotice("台本の音声を準備しました。講義を開始できます。");
+      }finally{setPreparing("");}
+    });
+  }
   const [speechMessage,setSpeechMessage]=useState("");
   useEffect(()=>watchSpeech(setSpeechMessage),[]);
   useEffect(()=>{
-    if (hosted && (activeSession || page==="lecture")) void ensureSpeech().catch(()=>{ /* The status text explains how to retry. */ });
+    if (hosted && activeSession) void ensureSpeech().catch(()=>{ /* The status text explains how to retry. */ });
   },[page,activeSession]);
   const connected = Boolean(settings && (settings.chatgpt ? settings.chatgpt.status === "connected" : settings.apiKeyConfigured || isLocalLlmUrl(settings.baseUrl)));
   const selectedCourse = courses.find(course => course.id === courseId);
@@ -174,7 +193,7 @@ function OperatorApp() {
       {(page === "materials" || page === "history") && <nav className="material-nav" aria-label="教材メニュー"><a href="#/materials" aria-current={page === "materials" ? "page" : undefined}>利用できる教材</a><a href="#/history" aria-current={page === "history" ? "page" : undefined}>作成履歴{activeJob ? "（作成中）" : ""}</a><a className="button primary" href="#/new">新しい教材を作成</a></nav>}
 
       {page === "editor" && <PackageEditor key={window.location.hash} id={decodeURIComponent(window.location.hash.slice("#/editor/".length))} />}
-      {(page==="lecture" || activeSession) && speechMessage && <p role="status" className="muted">{(page==="lecture" || activeSession) && speechMessage}</p>}
+      {(page==="lecture" || activeSession) && speechMessage && <p role="status" className="muted">{speechMessage}</p>}
       {syncError && <div className="message warning" role="alert"><strong>状態を確認できません</strong><p>{syncError} 接続が戻るまで、表示は前回取得時の状態です。</p></div>}
       {error && <div className="message danger" role="alert"><strong>操作を完了できませんでした</strong><p>{error}</p><button className="text-button" onClick={() => setError(null)}>閉じる</button></div>}
       {notice && <div className="message success" role="status">{notice}</div>}
@@ -213,6 +232,15 @@ function OperatorApp() {
           {selectedCourse && <div className="course-preview"><h3>{selectedCourse.title}</h3><p className="muted">{selectedCourse.targetLevel} · 標準 {selectedCourse.durationMinutes}分</p><strong>学習目標</strong><ul>{selectedCourse.learningGoals.map(goal => <li key={goal.id}>{goal.description}</li>)}</ul></div>}
           <label className="field">今回の講義時間<NumberField value={duration} onChange={setDuration} min={1} max={480} unit="分" disabled={selectedCourse?.packageReady || activeSession || Boolean(busy.session)} /></label>
           {selectedCourse?.packageReady === false && <p><a href={`#/editor/${encodeURIComponent(selectedCourse.id)}`}>台本を準備して公開してください</a></p>}
+          {hosted && <div className="course-preview">
+            <h3>先生の声 · Irodori v5</h3>
+            <p className="muted">初回は約1.14 GBを取得します。授業中は運営画面を開いたままにしてください。</p>
+            <div className="live-controls">
+              <button type="button" disabled={busy.session} onClick={()=>void previewVoice()}>先生の声を試す</button>
+              {selectedCourse?.packageReady && <button type="button" disabled={busy.session} onClick={()=>void warmLecture()}>{preparing || "台本の音声を先に作る"}</button>}
+            </div>
+            {voiceSample && <audio aria-label="先生の声のサンプル" controls src={voiceSample} style={{width:"100%",marginTop:12}}/>}
+          </div>}
           {loaded && !connected && <p className="inline-warning"><a href="#/connection">開始にはAI接続が必要</a></p>}
           <button className="primary full" disabled={!loaded || Boolean(syncError) || busy.session || !selectedCourse || selectedCourse.packageReady === false || !validDuration(duration) || !connected || activeSession} onClick={() => setConfirmation({title: "講義を開始しますか？", description: `「${selectedCourse?.title}」を${duration}分で開始します。開始後、AIと音声生成を利用して講義が進みます。`, label: "講義を開始する", run: () => void startLecture()})}>{busy.session ? "操作中…" : "講義を開始"}</button>
         </section>}

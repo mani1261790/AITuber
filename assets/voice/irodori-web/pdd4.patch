@@ -1,0 +1,76 @@
+diff --git a/native/irodori-cpu/src/dit.cpp b/native/irodori-cpu/src/dit.cpp
+index f8c7308..416fdce 100644
+--- a/native/irodori-cpu/src/dit.cpp
++++ b/native/irodori-cpu/src/dit.cpp
+@@ -41 +41,2 @@ Dit::Dit(const Gguf & model, const Kernels & kernels) : m_(model), k_(kernels),
+-    if (flow != "meanflow" && flow != "rf_velocity") throw std::runtime_error("irodori-tts.flow is " + flow + "; only meanflow and rf_velocity are supported");
++    pdd_ = flow == "pdd";
++    if (!pdd_ && flow != "meanflow" && flow != "rf_velocity") throw std::runtime_error("irodori-tts.flow is " + flow + "; only pdd, meanflow and rf_velocity are supported");
+diff --git a/native/irodori-cpu/src/dit.h b/native/irodori-cpu/src/dit.h
+index d6415e3..9131f63 100644
+--- a/native/irodori-cpu/src/dit.h
++++ b/native/irodori-cpu/src/dit.h
+@@ -53,0 +54 @@ public:
++    bool pdd() const { return pdd_; }
+@@ -91 +92 @@ private:
+-    bool meanflow_;
++    bool meanflow_, pdd_;
+diff --git a/native/irodori-cpu/src/options.cpp b/native/irodori-cpu/src/options.cpp
+index ed50554..2bf4709 100644
+--- a/native/irodori-cpu/src/options.cpp
++++ b/native/irodori-cpu/src/options.cpp
+@@ -28 +28 @@ Options::Options(const Gguf & m, const Synthesizer & synth) : synth_(synth) {
+-    const bool rf = !synth.meanflow(), caption = synth.has_caption(), style = synth.has_style(), tags = synth.has_tags();
++    const bool rf = synth.guided(), caption = synth.has_caption(), style = synth.has_style(), tags = synth.has_tags();
+@@ -92 +92 @@ void Options::check(const std::string & name, const JsonScalar & value) const {
+-                                : !synth_.meanflow()        ? ""
++                                : synth_.guided()        ? ""
+@@ -143 +143 @@ Request Options::request(const std::string & text, const Values & values, uint64
+-    if (!synth_.meanflow()) r.guidance = guidance_of(synth_.default_guidance(), values);
++    if (synth_.guided()) r.guidance = guidance_of(synth_.default_guidance(), values);
+diff --git a/native/irodori-cpu/src/sampler.cpp b/native/irodori-cpu/src/sampler.cpp
+index a90bed6..28a1a07 100644
+--- a/native/irodori-cpu/src/sampler.cpp
++++ b/native/irodori-cpu/src/sampler.cpp
+@@ -47,0 +48,5 @@ Sampler::Sampler(Dit & dit, const Gguf & m) : dit_(dit) {
++    if (dit.pdd()) {
++        if (default_steps_ != 4 || m.u64("irodori-tts.sampler.pdd_intervals") % 4 != 0)
++            throw std::runtime_error("expected PDD 4-step");
++        return;
++    }
+@@ -170,0 +176,5 @@ std::vector<float> Sampler::schedule(int steps, float sway) const {
++    // AITuber: PDD4 cosine times, as in irodori-cpu v0.2.1.
++    if (dit_.pdd()) {
++        if (steps != 4) throw std::logic_error("expected four PDD heads");
++        return {1.0f, 0.9238795325112867f, 0.7071067811865476f, 0.38268343236508984f, 0.0f};
++    }
+@@ -197 +207 @@ std::vector<Branch> Sampler::branches(int step, float t, const Guidance & g, boo
+-    if (dit_.meanflow()) return out;
++    if (dit_.meanflow() || dit_.pdd()) return out;
+@@ -259,0 +270,8 @@ std::vector<float> Sampler::velocity(const Dit::Prepared & p, const std::vector<
++    // AITuber: take the current step's latent channels from each frame.
++    if (dit_.pdd()) {
++        if (v.size() != 4 * x.size() || frames <= 0) throw std::logic_error("invalid PDD output");
++        const size_t width = x.size() / frames;
++        for (size_t i = 0; i < x.size(); ++i)
++            v[i] = v[(4 * (i / width) + step) * width + (i % width)];
++        v.resize(x.size());
++    }
+diff --git a/native/irodori-cpu/src/synthesizer.cpp b/native/irodori-cpu/src/synthesizer.cpp
+index 6328ad3..a8c9773 100644
+--- a/native/irodori-cpu/src/synthesizer.cpp
++++ b/native/irodori-cpu/src/synthesizer.cpp
+@@ -90 +90 @@ Synthesizer::Result Synthesizer::synthesize(const Request & r, const Voice & voi
+-    if (r.guidance && meanflow()) throw std::logic_error("a MeanFlow model takes no guidance");
++    if (r.guidance && !guided()) throw std::logic_error("a MeanFlow model takes no guidance");
+@@ -113,2 +113,2 @@ Synthesizer::Result Synthesizer::synthesize(const Request & r, const Voice & voi
+-    const std::optional<std::string> untagged = !meanflow() && tags_ ? strip_tags(normalized) : std::nullopt;
+-    const Guidance guidance = meanflow() ? Guidance{} : sampler_.check(r.guidance ? *r.guidance : sampler_.guidance(), steps,
++    const std::optional<std::string> untagged = guided() && tags_ ? strip_tags(normalized) : std::nullopt;
++    const Guidance guidance = !guided() ? Guidance{} : sampler_.check(r.guidance ? *r.guidance : sampler_.guidance(), steps,
+diff --git a/native/irodori-cpu/src/synthesizer.h b/native/irodori-cpu/src/synthesizer.h
+index 0f279f3..cf0bc0b 100644
+--- a/native/irodori-cpu/src/synthesizer.h
++++ b/native/irodori-cpu/src/synthesizer.h
+@@ -80,0 +81 @@ public:
++    bool guided() const { return !meanflow() && !dit_.pdd(); }

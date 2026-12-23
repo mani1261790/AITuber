@@ -13,16 +13,16 @@ export function watchSpeech(notify:(value:string)=>void) {
 export function ensureSpeech(): Promise<void> {
   if(!hosted)return Promise.resolve();
   if(ready)return ready;
-  update('日本語音声を準備中です。初回はモデルと辞書を読み込みます。');
+  update('Irodoriで先生の声を準備しています…');
   ready=new Promise<void>((resolve,reject)=>{
-    worker=new Worker('/tts-v1/worker.js',{type:'module'});
-    const timeout=setTimeout(()=>fail(),180000);
-    function fail(login=false){
+    worker=new Worker('/operator/voice-v2/worker.js',{type:'module'});
+    const timeout=setTimeout(()=>fail(),1200000);
+    function fail(code="failed"){
       clearTimeout(timeout);
       worker?.terminate();
       worker=undefined;
       ready=undefined;
-      const reason=login?'音声を利用するには再ログインしてください。':'音声の準備に失敗しました。通信を確認して画面を再読み込みしてください。';
+      const reason=code==='storage'?'空き容量が足りません。2 GB以上の空きを確保して再試行してください。':code==='unsupported'?'デスクトップ版Chromeで運営画面を開いてください。':code==='login'?'音声を利用するには再ログインしてください。':'音声の準備に失敗しました。通信を確認して画面を再読み込みしてください。';
       update(reason);
       reject(new Error(reason));
     }
@@ -33,7 +33,8 @@ export function ensureSpeech(): Promise<void> {
         update('日本語音声の準備ができました。講義中はこの画面を開いたままにしてください。');
         resolve();
       }else if(event.data==='retry')update('音声の接続を再試行しています。');
-      else fail(event.data==='login');
+      else if(event.data?.total) update(event.data.loaded===event.data.total?'先生の声を読み込んでいます…':`Irodoriのモデルを準備中 ${event.data.loaded} / ${event.data.total}`);
+      else fail(event.data);
     };
   });
   return ready;

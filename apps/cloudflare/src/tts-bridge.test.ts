@@ -31,7 +31,7 @@ it("keeps the operator connected between an idle timeout and the next poll", asy
     expect(await (await idle).json()).toBeNull();
     const speech=bridge.generate("授業を再開します",controller.signal);
     const job=await (await bridge.poll(controller.signal)).json() as {model:string};
-    expect(job.model).toContain("css10-ja");
+    expect(job.model).toContain("irodori-v5-pdd4");
     controller.abort();
     await expect(speech).rejects.toThrow("中止");
   }finally{vi.useRealTimers();}

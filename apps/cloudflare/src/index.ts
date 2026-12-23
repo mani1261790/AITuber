@@ -44,11 +44,14 @@ export default {
   }
   // Static Assets resolves directory indexes and canonical URLs itself.
   const response=await env.ASSETS.fetch(request);
-  if(path.startsWith("/operator/")){const privateResponse=new Response(response.body,response);privateResponse.headers.set("cache-control","no-store");return privateResponse;}
-  if(response.ok && /^\/tts-v1\/(?:dict[01]\.bin|model[01]\.bin|ort-wasm-simd-threaded\.wasm)$/.test(path)){
-    const asset=new Response(response.body,response);
-    asset.headers.set("cache-control","public, max-age=31536000, immutable");
-    return asset;
+  if(path.startsWith("/operator/")){
+    const privateResponse=new Response(response.body,response);
+    privateResponse.headers.set("cache-control","no-store");
+    // Shared WebAssembly memory for Irodori threads, confined to the operator.
+    privateResponse.headers.set("cross-origin-opener-policy","same-origin");
+    privateResponse.headers.set("cross-origin-embedder-policy","require-corp");
+    privateResponse.headers.set("cross-origin-resource-policy","same-origin");
+    return privateResponse;
   }
   return response;
  }

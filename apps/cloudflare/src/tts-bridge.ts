@@ -30,7 +30,7 @@ export class TtsBridge {
         else resolve(value);
       };
       const abort = () => finish(new Error("音声合成を中止しました。"));
-      const timer = setTimeout(() => finish(new Error("運営画面から音声が届きません。接続を確認してください。")), 60_000);
+      const timer = setTimeout(() => finish(new Error("運営画面から音声が届きません。接続を確認してください。")), 300_000);
       signal.addEventListener("abort",abort,{once:true});
       this.#jobs.set(id,{text,claimed:0,finish});
       this.#wake?.();
@@ -41,7 +41,7 @@ export class TtsBridge {
     if (ready) {this.#lastPoll=Date.now();return json({model:BROWSER_TTS.model});}
     if (this.#wake) return json({error:"already_polling"},409);
     this.#lastPoll=Date.now();
-    const next = () => [...this.#jobs.entries()].find(([,job])=>!job.claimed || Date.now()-job.claimed>20_000);
+    const next = () => [...this.#jobs.entries()].find(([,job])=>!job.claimed || Date.now()-job.claimed>120_000);
     if (!next()) await new Promise<void>(resolve=>{
       const wake = () => {
         clearTimeout(timer);
