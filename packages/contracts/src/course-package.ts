@@ -170,7 +170,7 @@ export const LectureBeatSchema = closedObject({
   camera: Type.Union([Type.Literal("lecture"),Type.Literal("material")]),
   position: Type.Union([Type.Literal("left"),Type.Literal("center"),Type.Literal("right")]),
   surface: Type.Optional(Type.Union([Type.Literal("slides"),Type.Literal("board")])),
-  gesture: Type.Optional(Type.Union([Type.Literal("idle"),Type.Literal("listen"),Type.Literal("explain"),Type.Literal("emphasize"),Type.Literal("nod")])),
+  gesture: Type.Optional(Type.Union([Type.Literal("idle"),Type.Literal("listen"),Type.Literal("explain"),Type.Literal("emphasize"),Type.Literal("nod"),Type.Literal("invite")])),
   transitionText: Type.Optional(Type.String({maxLength:600})),
   walkWhileSpeaking: Type.Optional(Type.Boolean()),
   blackboardMarkdown: Type.Optional(Type.Union([Type.String({maxLength:6000}),Type.Null()])),

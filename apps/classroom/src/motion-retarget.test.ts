@@ -73,3 +73,51 @@ it("folds non-pointing fingertips back toward the palm on either hand",()=>{
   }
  }
 });
+
+it("rests fingers toward the palm on both VRM axes with a looser index finger",()=>{
+ for(const metaVersion of ["0","1"])for(const side of ["left","right"] as const){
+  const nodes:Record<string,THREE.Bone>={};
+  const axis=(metaVersion==="0"?-1:1)*(side==="left"?1:-1);
+  const hand=new THREE.Bone();
+  for(const finger of ["Index","Middle","Ring","Little"]){
+   let parent=hand;
+   for(const part of ["Proximal","Intermediate","Distal"]){
+    const node=new THREE.Bone();
+    node.position.x=axis*.03;parent.add(node);
+    nodes[side+finger+part]=node;parent=node;
+   }
+  }
+  const vrm={meta:{metaVersion},humanoid:{getNormalizedBoneNode:(name:string)=>nodes[name]??null}} as unknown as VRM;
+  applyHandPose(vrm,"relaxed",side,1);
+  let previous=0;
+  for(const finger of ["Index","Middle","Ring","Little"]){
+   const tip=nodes[side+finger+"Distal"]!.getWorldPosition(new THREE.Vector3());
+   expect(tip.y).toBeLessThan(previous);
+   previous=tip.y;
+  }
+ }
+});
+
+it("gathers the walking fingers gradually without overriding an active point",()=>{
+ for (const metaVersion of ["0","1"]) for (const side of ["left","right"] as const) {
+  const nodes:Record<string,THREE.Bone>={};
+  for(const finger of ["Index","Middle","Ring","Little"])
+   for(const joint of ["Proximal","Intermediate","Distal"])nodes[side+finger+joint]=new THREE.Bone();
+  const vrm={meta:{metaVersion},humanoid:{getNormalizedBoneNode:(name:string)=>nodes[name]??null}} as unknown as VRM;
+  const angle=(finger:string)=>nodes[side+finger+"Intermediate"]!.rotation.z*(side==="left"?1:-1)*(metaVersion==="1"?-1:1);
+  applyHandPose(vrm,"relaxed",side,1);
+  const idle=angle("Index");
+  applyHandPose(vrm,"relaxed",side,1,.5);
+  const halfway=angle("Index");
+  applyHandPose(vrm,"relaxed",side,1,1);
+  expect(idle).toBeLessThan(halfway);
+  expect(halfway).toBeLessThan(angle("Index"));
+  expect(angle("Index")).toBeLessThan(angle("Middle"));
+  expect(angle("Middle")).toBeLessThan(angle("Ring"));
+  expect(angle("Ring")).toBeLessThan(angle("Little"));
+  expect(angle("Little")).toBeLessThan(1);
+  applyHandPose(vrm,"point",side,1,1);
+  expect(angle("Index")).toBeLessThan(.05);
+  expect(angle("Middle")).toBeGreaterThan(1.2);
+ }
+});

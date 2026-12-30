@@ -42,3 +42,17 @@ it("releases attention monotonically while the old pointing arm retracts",()=>{
  }
  expect(previous).toBeLessThan(.003);
 });
+
+it("does not glance back at a released detail while lowering the hand",()=>{
+ const focus=new TeachingFocus();
+ let last=1;
+ for(let i=0;i<180;i++)last=focus.update(1/60,"a",true);
+ expect(last).toBeLessThan(.18);
+ for(let i=0;i<75;i++){
+  const next=focus.update(1/60,undefined,false);
+  expect(next).toBeLessThanOrEqual(last);
+  last=next;
+ }
+ expect(last).toBeLessThan(.001);
+ expect(focus.update(1/60,"a",true)).toBe(1);
+});

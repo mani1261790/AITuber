@@ -1,3 +1,10 @@
+import type { WholeBodyDynamics } from "./whole-body-dynamics.ts";
+import { QuietPosture, nod } from "./quiet-posture.ts";
+import { presentArm, raisedArm, relaxSleeves, speakingStroke } from "./speaking-arms.ts";
+import { BodyBalance, reachShoulder } from "./body-balance.ts";
+import { TurningStance, turnProgress } from "./turning-stance.ts";
+import { halfTurnAngle, type TurnStep } from "./stage-locomotion.ts";
+import { WalkingGait, type GaitSampler, type WalkPath } from "./walking-gait.ts";
 import {applyEraserFingers,eraserPalmPosition,eraserHandOrientation,eraserPalmClearance} from "./eraser-grip.ts";
 import { BoardSideStep, type SideStep } from "./board-side-step.ts";
 import type { StagePropPose } from "./stage-prop-motion.ts";
@@ -60,15 +67,23 @@ export class TeacherMotion {
   private quietArmWeight = 0;
   private gaze: TeacherGaze;
   private mixer: THREE.AnimationMixer;
-  private actions: Record<MotionState, THREE.AnimationAction>;
-  private weights = { idle: 1, talk: 0, walk: 0, listen: 0, turnLeft: 0, turnRight: 0 };
+  private actions: Record<Exclude<MotionState, "listen">, THREE.AnimationAction>;
+  private quietPosture = new QuietPosture();
+  private weights = { idle: 1, talk: 0, walk: 0, turnLeft: 0, turnRight: 0 };
   private transition: PoseTransition;
   private outputLimit: PoseTransition;
   private screenArmLimit: PoseTransition;
   private screenArmHold=0;
+  private balance: BodyBalance;
+  readonly dynamics?: WholeBodyDynamics;
+  private turning: TurningStance;
+  private pivoting=false;
+  private gait: WalkingGait;
+  private cycleDistance=0;
   private footContact: FootContact;
   private boardSideStep: BoardSideStep;
   private standingRecovery: StandingRecovery;
+  private landedInStance=false;
   get settlingFeet(){return this.standingRecovery.active;}
   gaitDiagnostics: Record<string,number[]> = {};
   private sampleKnees(stage:string){
@@ -82,12 +97,14 @@ export class TeacherMotion {
   }
   private pointCue = new PointingCue();
   private teachingFocus = new TeachingFocus();
-  setSolePoints(points: THREE.Vector3[][]) { this.footContact.setSolePoints(points); }
+  setSolePoints(points: THREE.Vector3[][]) { this.footContact.setSolePoints(points); this.gait.calibrate(points); this.turning.calibrate(points); }
   private postIkError: number[] = [];
-  get footSupportState() { return this.footContact.supportState.map((state,i)=>({...state,postBlendError:this.postIkError[i]??0})); }
+  get footSupportState() {
+    const support=this.boardSideStep.support.length ? this.boardSideStep.support : this.pivoting ? this.turning.support : this.gait.support.length ? this.gait.support.map(step=>({...step,reason:step.pivot ? "pivot":"stride",weight:step.load})) : this.footContact.supportState;
+    return support.map((state,i)=>({...state,postBlendError:this.postIkError[i]??0})); }
   private mixerPositions = new Map<THREE.Object3D, THREE.Vector3>();
-  turnRotationProgress = (progress:number,sign:number) => (sign < 0 ? this.turnTiming?.right : this.turnTiming?.left)?.(progress) ?? defaultTurnProgress(progress);
-  get turnDurations() { return [THREE.MathUtils.clamp(this.actions.turnLeft.getClip().duration*.6,1,1.8), THREE.MathUtils.clamp(this.actions.turnRight.getClip().duration*.6,1,1.8)] as const; }
+  turnRotationProgress = (progress:number,sign:number) => this.turning.ready ? turnProgress(progress) : (sign < 0 ? this.turnTiming?.right : this.turnTiming?.left)?.(progress) ?? defaultTurnProgress(progress);
+  get turnDurations() { if(this.turning.ready)return [1.22,1.22] as const; return [THREE.MathUtils.clamp(this.actions.turnLeft.getClip().duration*.6,1,1.8), THREE.MathUtils.clamp(this.actions.turnRight.getClip().duration*.6,1,1.8)] as const; }
   private speakingHold = 0;
   private speechGesture = new SpeechGesture();
   private speechStrength = 0;
@@ -99,11 +116,14 @@ export class TeacherMotion {
   private gestureAge = 0;
   private gestureLeadSide: "left" | "right" = "right";
   private nextExplanationSide: "left" | "right" = "right";
-  private listeningAge = 0;
   private acknowledgement = 0;
   get acknowledgementStrength() { return this.acknowledgement; }
   category = "idle";
   private pointBlend = 0;
+  private openFromPoint = false;
+  private stroke = 0;
+  get expressionStroke() { return this.stroke; }
+  private guidePoint: ReturnType<typeof raisedArm>;
   private boardPostureWeight=0;
   private relaxedWalkWeight=0;
   private screenReachOrigin: THREE.Vector3 | null = null;
@@ -112,10 +132,10 @@ export class TeacherMotion {
   private pointTrackingInitialized = false;
   private pointTarget = this.pointTracking.position;
   private walkDistance: number;
-  get gaitCycleDistance() { return this.walkDistance; }
+  get gaitCycleDistance() { return this.cycleDistance || this.walkDistance; }
   state: MotionState = "idle";
 
-  static async load(vrm: VRM) {
+  static async load(vrm: VRM, gaitSampler?: GaitSampler, bodyModel?: typeof WholeBodyDynamics) {
     const loader = new GLTFLoader();
     const loaded = await Promise.allSettled([loader.loadAsync("/models/motions/teacher.glb"), loader.loadAsync("/models/motions/teacher-idle.glb"), loader.loadAsync("/models/motions/teacher-addon.glb"), loader.loadAsync("/models/motions/teacher-turns.glb")]);
     if (loaded.some(result => result.status === "rejected")) {
@@ -143,16 +163,16 @@ export class TeacherMotion {
       const turnLeft=convert(turns,"Turn_Left_90"),turnRight=convert(turns,"Turn_Right_90");
       const hipsName=vrm.humanoid.getNormalizedBoneNode("hips")?.name;
       return new TeacherMotion(vrm,idle,motions[0]!.clip,walk,stride,{
-        listen:convert(addon,"Idle Listening"),
         turnLeft:removeTurnYaw(turnLeft,vrm),
         turnRight:removeTurnYaw(turnRight,vrm),
-      }, {left:createTurnProgress(turnLeft,hipsName),right:createTurnProgress(turnRight,hipsName)});
+      }, {left:createTurnProgress(turnLeft,hipsName),right:createTurnProgress(turnRight,hipsName)},gaitSampler,bodyModel);
     } finally { VRMUtils.deepDispose(source.scene); VRMUtils.deepDispose(idleSource.scene); VRMUtils.deepDispose(addon.scene); VRMUtils.deepDispose(turns.scene); }
   }
 
-  constructor(private vrm: VRM, idle: THREE.AnimationClip, talk: THREE.AnimationClip, walk: THREE.AnimationClip, distance: number, extra?: {listen:THREE.AnimationClip;turnLeft:THREE.AnimationClip;turnRight:THREE.AnimationClip}, private turnTiming?: {left:(progress:number)=>number;right:(progress:number)=>number}) {
+  constructor(private vrm: VRM, idle: THREE.AnimationClip, talk: THREE.AnimationClip, walk: THREE.AnimationClip, distance: number, extra?: {turnLeft:THREE.AnimationClip;turnRight:THREE.AnimationClip}, private turnTiming?: {left:(progress:number)=>number;right:(progress:number)=>number}, gaitSampler?: GaitSampler, bodyModel?: typeof WholeBodyDynamics) {
     this.gaze = new TeacherGaze(vrm);
     this.mixer = new THREE.AnimationMixer(vrm.scene);
+    this.gait = new WalkingGait(vrm, gaitSampler);
     this.footContact = new FootContact(vrm);
     this.boardSideStep = new BoardSideStep(vrm);
     for (const name of Object.values(VRMHumanBoneName)) {
@@ -171,14 +191,17 @@ export class TeacherMotion {
     const lowerNames = new Set(lowerBones.map(name => vrm.humanoid.getNormalizedBoneNode(name)?.name));
     const upperTalk = talk.clone();
     upperTalk.tracks = upperTalk.tracks.filter(track => !lowerNames.has(track.name.split(".")[0]));
-    const upperListen = (extra?.listen ?? idle).clone();
-    const listeningNames = new Set((["spine","chest","upperChest","neck","head"] as const).map(name=>vrm.humanoid.getNormalizedBoneNode(name)?.name));
-    upperListen.tracks = upperListen.tracks.filter(track => listeningNames.has(track.name.split(".")[0]));
+    // Keep recorded breathing and head motion. Shoulders through fingertips
+    // have their own phrase timing when presenting, independent of loop phase.
+    const armNames=new Set(Object.values(VRMHumanBoneName)
+      .filter(name=>/^(left|right)(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.test(name))
+      .map(name=>vrm.humanoid.getNormalizedBoneNode(name)?.name));
+    // A spoken walk keeps the same counter-swing as a silent walk.
+    upperTalk.tracks=upperTalk.tracks.filter(track=>!armNames.has(track.name.split(".")[0]));
     this.actions = {
       idle: this.mixer.clipAction(removeHorizontalTravel(idle)),
       talk: this.mixer.clipAction(removeHorizontalTravel(upperTalk)),
       walk: this.mixer.clipAction(removeHorizontalTravel(walk)),
-      listen: this.mixer.clipAction(removeHorizontalTravel(upperListen)),
       turnLeft: this.mixer.clipAction(removeHorizontalTravel(extra?.turnLeft ?? idle.clone())),
       turnRight: this.mixer.clipAction(removeHorizontalTravel(extra?.turnRight ?? idle.clone())),
     };
@@ -193,6 +216,9 @@ export class TeacherMotion {
     }
     // Capture the authored idle pose, including its foot width and toe-in.
     this.standingRecovery = new StandingRecovery(vrm);
+    this.turning=new TurningStance(vrm);
+    this.balance=new BodyBalance(vrm);
+    if(bodyModel)this.dynamics=new bodyModel(vrm,this.balance);
     this.overlayBases.forEach((base,bone)=>base.copy(bone.quaternion));
     this.mixerPositions.forEach((base,bone)=>base.copy(bone.position));
     const armBones = new Set((["leftUpperArm", "leftLowerArm", "rightUpperArm", "rightLowerArm"] as const)
@@ -209,7 +235,7 @@ export class TeacherMotion {
         const bone=this.vrm.humanoid.getNormalizedBoneNode(`${side}${part}`);
         return bone ? [bone] : [];
       }));
-    this.outputLimit = new PoseTransition(this.overlayBases.keys(), Infinity, bone=>legBones.has(bone) && this.state === "walk" ? 8 : angularLimit(bone), [...legs,attentionBones]);
+    this.outputLimit = new PoseTransition(this.overlayBases.keys(), Infinity, bone=>legBones.has(bone) && this.pivoting ? 11 : legBones.has(bone) && this.state === "walk" ? 8 : angularLimit(bone), [...legs,attentionBones]);
     const arms=(["left","right"] as const).map(side=>(["UpperArm","LowerArm","Hand"] as const).flatMap(part=>{
       const bone=vrm.humanoid.getNormalizedBoneNode(`${side}${part}`);return bone?[bone]:[];
     }));
@@ -217,7 +243,7 @@ export class TeacherMotion {
     this.vrm.humanoid.update();
   }
 
-  update(delta: number, input: { holdPointing?:boolean|undefined; sideStep?:SideStep|undefined; speed: number; moving: boolean; speaking: boolean; speechLevel?: number | undefined; target: THREE.Vector3 | null; cameraPosition?: THREE.Vector3; side: "left" | "right"; reducedMotion: boolean; gesture?: TeachingGesture | undefined; actionId?: string | undefined; pointActionId?: string | undefined; turning?: boolean | undefined; turnSign?: number | undefined; turnProgress?: number | undefined; departureWalkBlend?: number | undefined; propPose?: StagePropPose | undefined }) {
+  update(delta: number, input: { holdPointing?:boolean|undefined; turn?:TurnStep|undefined; walkPath?:WalkPath|undefined; sideStep?:SideStep|undefined; speed: number; moving: boolean; speaking: boolean; speechLevel?: number | undefined; target: THREE.Vector3 | null; cameraPosition?: THREE.Vector3; side: "left" | "right"; reducedMotion: boolean; gesture?: TeachingGesture | undefined; actionId?: string | undefined; pointActionId?: string | undefined; turning?: boolean | undefined; turnSign?: number | undefined; turnProgress?: number | undefined; departureWalkBlend?: number | undefined; propPose?: StagePropPose | undefined }) {
     delta = Math.min(Math.max(delta, 0), 1 / 30);
     if(input.propPose?.kind==="screen" && input.propPose.weight>0){
       if(!this.screenReachOrigin){
@@ -237,10 +263,17 @@ export class TeacherMotion {
     else if (input.gesture === "listen" && !input.target && this.speakingHold === 0) this.state = "listen";
     else if (this.speakingHold > 0 && !["idle", "nod"].includes(input.gesture ?? "explain") && !indicating) this.state = "talk";
     else this.state = "idle";
-    if(input.moving || input.turning || input.reducedMotion)this.standingRecovery.cancel();
+    const turn=input.turning && !input.reducedMotion && this.turning.ready ? input.turn : undefined;
+    const completedTurn=this.pivoting && !turn;
+    if(input.moving || input.turning || input.reducedMotion || completedTurn || this.landedInStance)this.standingRecovery.cancel();
     else if(["walk","turnLeft","turnRight"].includes(previousState))this.standingRecovery.begin();
-    this.listeningAge = this.state === "listen" ? (previousState === "listen" ? this.listeningAge + delta : 0) : 0;
-    if((this.state === "walk" && previousState !== "walk" && this.actions.walk.getEffectiveWeight()<.01) || (input.turning && (input.departureWalkBlend??0)>0 && this.actions.walk.getEffectiveWeight()<.001)) {
+    const gait=this.gait.frame(!input.reducedMotion && !input.sideStep ? input.walkPath : undefined);
+    // During a moving departure the turn still directs gaze and the
+    // shoulders. Only the gait should solve the legs and report contact.
+    this.pivoting=!!turn && !gait?.path.departure;
+    this.landedInStance=!!gait?.path.arrival && gait.path.x===gait.path.goal;
+    this.cycleDistance=gait ? 2*gait.stride : 0;
+    if(!gait && ((this.state === "walk" && previousState !== "walk" && this.actions.walk.getEffectiveWeight()<.01) || (input.turning && (input.departureWalkBlend??0)>0 && this.actions.walk.getEffectiveWeight()<.001))) {
       const bones=(["hips","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot"] as const)
         .flatMap(name=>{const bone=this.vrm.humanoid.getNormalizedBoneNode(name);return bone?[bone]:[];});
       const feet = (["leftFoot", "rightFoot"] as const).flatMap(name => {
@@ -250,25 +283,31 @@ export class TeacherMotion {
       this.actions.walk.time = closestWalkPhase(this.actions.walk.getClip(), bones, 48, feet);
     }
     const enteringTurn = !input.reducedMotion && !!input.turning && (this.state !== previousState || (input.turnProgress??0) < this.lastTurnProgress-.5);
+    if(turn && enteringTurn && this.pivoting)this.turning.begin();
     this.lastTurnProgress=input.turnProgress??0;
     const enteringPoint = indicating && !input.moving && this.pointBlend <= .001;
+    if(enteringPoint)this.guidePoint=raisedArm(this.vrm,input.side);
+    else if(!indicating || input.moving || this.pointBlend>=1)this.guidePoint=undefined;
     const endingBeat = !input.moving && !input.turning
-      && ["emphasize", "explain", "nod"].includes(this.gestureKind ?? "")
+      && ["emphasize", "explain", "nod", "invite"].includes(this.gestureKind ?? "")
       && ["idle", "listen"].includes(input.gesture ?? "idle");
     const entryPose = enteringTurn || enteringPoint || endingBeat ? new Map([...this.overlayBases.keys()].map(bone=>[bone,{rotation:bone.quaternion.clone(),position:bone.position.clone()}])) : null;
     this.speechStrength = this.speechGesture.update(delta, input.speaking, input.speechLevel);
     const speechWeight = this.state === "talk" ? .55 : this.state === "walk" && input.gesture !== "idle" ? .3 : 0;
     const departureBlend=input.turning?THREE.MathUtils.clamp(input.departureWalkBlend??0,0,1):0;
-    for (const key of ["idle", "talk", "walk", "listen", "turnLeft", "turnRight"] as const) {
-      const targetWeight = key === "idle" ? Number(this.state === "idle" || this.state === "talk" || this.state === "listen") : key === "talk" ? speechWeight * this.speechStrength : key === "listen" ? (this.state === "listen" ? .65 : 0) : key === "walk" && input.turning ? departureBlend : Number(this.state === key)*(key.startsWith("turn")?1-departureBlend:1);
-      this.weights[key] = enteringTurn ? targetWeight : THREE.MathUtils.damp(this.weights[key], targetWeight, 7, delta);
+    const gaitWeight = input.turning ? departureBlend : 1;
+    for (const key of ["idle", "talk", "walk", "turnLeft", "turnRight"] as const) {
+      const targetWeight = key === "idle" ? Number(this.state === "idle" || this.state === "talk" || this.state === "listen") : key === "talk" ? speechWeight * this.speechStrength : key === "walk" && input.turning ? departureBlend : Number(this.state === key)*(key.startsWith("turn")?1-departureBlend:1);
+      // Use the quiet standing performance under the procedural stride.
+      // Keep the original clip for rigs that lack calibrated feet.
+      const weight = turn ? Number(key==="idle") : gait && key==="walk" ? 0 : gait && key==="idle" ? gaitWeight : targetWeight;
+      this.weights[key] = enteringTurn ? weight : THREE.MathUtils.damp(this.weights[key], weight, 7, delta);
       this.actions[key].setEffectiveWeight(this.weights[key]);
     }
     for (const key of ["turnLeft","turnRight"] as const) {
       const action=this.actions[key];action.paused=true;
       if(this.state===key) { action.enabled=true;action.time=Math.min(.9999,input.turnProgress??0)*action.getClip().duration; }
     }
-    this.actions.listen.setEffectiveTimeScale(input.reducedMotion?0:1);
     this.actions.walk.setEffectiveTimeScale(walkPlaybackRate(input.speed, this.walkDistance, this.actions.walk.getClip().duration));
     this.actions.idle.setEffectiveTimeScale(input.reducedMotion ? 0 : 1);
     this.actions.talk.setEffectiveTimeScale(input.reducedMotion ? 0 : 1);
@@ -284,8 +323,7 @@ export class TeacherMotion {
     // including during spoken travel and pivot clips, around the relaxed idle arms.
     this.quietArmWeight=THREE.MathUtils.damp(this.quietArmWeight,input.moving||input.turning?1:0,7,delta);
     this.quietArms.forEach((rest,bone)=>bone.quaternion.slerp(rest,this.quietArmWeight*.82));
-
-
+    if(gait)this.gait.upperBody(gait,gaitWeight);
     const pointing = indicating && !input.moving;
     // Retract the old arm before switching sides, rather than snapping between arms.
     const sameSide = input.side === this.pointSide;
@@ -302,9 +340,10 @@ export class TeacherMotion {
       } else this.pointTracking.update(input.target, delta);
     }
     const traveling=input.moving || !!input.turning;
-    const attentionTarget=traveling ? undefined : input.target;
-    const focusWeight = this.teachingFocus.update(delta, attentionTarget?.toArray().map(n=>n.toFixed(2)).join(":"), input.speaking, input.pointActionId)
-      * THREE.MathUtils.smootherstep(this.pointBlend,0,1);
+    const attention = this.teachingFocus.update(delta, traveling ? undefined : input.target?.toArray().map(n=>n.toFixed(2)).join(":"), input.speaking, input.pointActionId);
+    // Locate the detail with the eyes before turning the head and pointing.
+    const focusWeight = attention * THREE.MathUtils.smootherstep(this.pointBlend,0,.83);
+    const eyeFocus = attention * THREE.MathUtils.smootherstep(this.pointBlend,0,.41);
     const audience=teacherGazeTarget(this.vrm,traveling,input.cameraPosition);
     const scan=this.audienceScan.update(delta,this.speakingHold>0 && !traveling && !input.reducedMotion && focusWeight<.05);
     if(!traveling){
@@ -315,10 +354,54 @@ export class TeacherMotion {
         audience.sub(origin).applyAxisAngle(new THREE.Vector3(0,1,0),scan).add(origin);
       }
     }
-    if(input.moving || input.turning)
-      applyTravelAttention(this.vrm,teacherGazeTarget(this.vrm,true));
+    if(turn) {
+      const head=this.vrm.humanoid.getNormalizedBoneNode("head");
+      if(head){
+        // Lead the feet with the eyes and chest. Aim along the new heading
+        // even when it is towards the board, away from the class.
+        const origin=head.getWorldPosition(new THREE.Vector3());
+        const yaw=this.vrm.scene.rotation.y;
+        const lead=THREE.MathUtils.clamp(turn.toYaw-yaw,-.68,.68);
+        const look=yaw+lead*THREE.MathUtils.smoothstep(turn.progress,0,.26);
+        const route=origin.add(new THREE.Vector3(Math.sin(look),0,Math.cos(look)).multiplyScalar(8));
+        const settle=THREE.MathUtils.smoothstep(turn.progress,.65,1);
+        // The last stride has already brought the class into view. Keep
+        // looking there as the feet catch up, without a glance back.
+        const audienceWeight=turn.departure ? settle*(input.speaking ? .76 : .58)
+          : Math.cos(turn.toYaw)>.75 ? (Math.abs(turn.toYaw-turn.fromYaw)>halfTurnAngle ? settle : 1) : 0;
+        audience.lerp(route,1-audienceWeight);
+        applyTeacherAttention(this.vrm,audience,.78);
+      }
+    } else if(input.sideStep && Math.cos(this.vrm.scene.rotation.y)<0) {
+      // Stay with the work during a lateral adjustment at the board.
+      const head=this.vrm.humanoid.getNormalizedBoneNode("head");
+      if(head){
+        audience.copy(head.getWorldPosition(new THREE.Vector3()));
+        audience.x+=input.sideStep.goal-this.vrm.scene.position.x;
+        audience.z-=2;
+        applyTeacherAttention(this.vrm,audience,.55);
+      }
+    } else if(traveling) {
+      // Look along the route, then turn back towards the class before stopping.
+      // Keep more audience contact while speaking and let the eyes follow too.
+      if(gait) {
+        const head=this.vrm.humanoid.getNormalizedBoneNode("head");
+        const arrival=gait.path.arrival;
+        const yaw=arrival ? THREE.MathUtils.lerp(arrival.fromYaw,arrival.toYaw,THREE.MathUtils.smoothstep(arrival.progress,0,.78)) : gait.direction*Math.PI/2;
+        const route=new THREE.Vector3(Math.sin(yaw)*8,0,Math.cos(yaw)*8);
+        if(head) {
+          route.add(head.getWorldPosition(new THREE.Vector3()));
+          // A trip to the board ends looking at the work, not back at the class.
+          const approachingBoard=Math.cos(gait.path.destinationYaw ?? 0)<0;
+          const ahead=gait.lookAhead*(input.speaking ? .24 : .42);
+          audience.lerp(route,gaitWeight*(approachingBoard ? ahead+1-gait.lookAhead : ahead));
+        }
+      }
+      applyTravelAttention(this.vrm,audience);
+    }
     // Introduce the board detail, then address the audience without retracting the arm.
-    if (input.cameraPosition && !input.moving && !input.turning)
+    const writing=input.propPose?.kind==="write" && !traveling && Math.cos(this.vrm.scene.rotation.y)<0;
+    if (input.cameraPosition && !input.moving && !input.turning && !writing && Math.cos(this.vrm.scene.rotation.y)>=0)
       applyTeacherAttention(this.vrm,audience,.65*(1-focusWeight)*(1-(input.propPose?.weight??0)));
     if (focusWeight > .001) applyTeacherAttention(this.vrm,this.pointTarget,focusWeight);
     const key = `${input.actionId}:${input.gesture}`;
@@ -331,8 +414,19 @@ export class TeacherMotion {
       if (!carryExplanation) this.gestureAge = 0;
     }
     // Do not consume a one-shot gesture while locomotion suppresses its pose.
-    const retractingBeforeEmphasis = input.gesture === "emphasize" && !pointing && this.pointBlend > .001;
-    const canStartGesture = voiced && !input.moving && !input.turning && !input.reducedMotion && !retractingBeforeEmphasis;
+    // Keep the raised hand for an immediate offer or explanation. A
+    // two-handed emphasis still needs a neutral preparation.
+    const offer=input.gesture==="invite" || input.gesture==="explain";
+    if(!offer || input.target || traveling || input.propPose || input.reducedMotion || this.pointBlend<=.001)
+      this.openFromPoint=false;
+    else if(voiced && this.pointBlend>.66 && input.side===this.pointSide && !this.openFromPoint){
+      this.openFromPoint=true;
+      this.gestureLeadSide=this.pointSide;
+      this.gestureAge=.72;
+    }
+    const waitingForArm = (input.gesture === "emphasize" || input.gesture === "invite" || input.gesture === "explain")
+      && !pointing && !this.openFromPoint && this.pointBlend > .001;
+    const canStartGesture = voiced && !input.moving && !input.turning && !input.reducedMotion && !waitingForArm;
     if (this.gestureAge === 0 && canStartGesture) {
       this.gestureLeadSide = this.pointBlend > .001 ? (this.pointSide === "right" ? "left" : "right") : "right";
       // Vary complete spoken beats, never switch hands mid-phrase or on a timer.
@@ -341,52 +435,97 @@ export class TeacherMotion {
         this.nextExplanationSide = this.nextExplanationSide === "right" ? "left" : "right";
       }
     }
-    if (!["nod","emphasize","explain"].includes(input.gesture ?? "") || canStartGesture || this.gestureAge > 0) this.gestureAge += delta;
+    if (!["nod","emphasize","explain","invite"].includes(input.gesture ?? "") || canStartGesture || this.gestureAge > 0) this.gestureAge += delta;
     this.category = input.turning ? "turn" : input.moving ? (input.speed < .03 ? "turn" : "walk") : indicating ? "point" : input.gesture ?? this.state;
     this.acknowledgement = 0;
-    if (!input.reducedMotion && !input.moving) {
+    this.stroke=0;
+    // Fade with actual travel speed so pivots and stopped poses do not bow.
+    const walkRelaxation=input.moving && !input.sideStep && !input.reducedMotion
+      ? THREE.MathUtils.smoothstep(input.speed,.08,.8)*(input.turning?(input.departureWalkBlend??0):1) : 0;
+    this.relaxedWalkWeight=THREE.MathUtils.damp(this.relaxedWalkWeight,walkRelaxation,6,delta);
+    const quiet=!input.reducedMotion && !traveling && !input.sideStep && !input.propPose
+      && !input.target && this.pointBlend<=.001 && this.speakingHold===0;
+    // An ended gesture can remain the current cue during a long pause.
+    const resting=quiet && this.state==="idle" && (!input.gesture || input.gesture==="idle" || this.gestureAge>3.4);
+    const listening=quiet && this.state==="listen";
+    this.quietPosture.update(delta,resting,listening);
+    // The idle recording has a tight grip on one side. Use a relaxed
+    // starting pose for both hands, including the free hand during prop use.
+    for(const side of ["left","right"] as const){
+      const grip=input.propPose?.side===side ? input.propPose.weight : 0;
+      applyHandPose(this.vrm,"relaxed",side,1-grip,this.quietPosture.handGather(side));
+    }
+    let lateral=0, forwardShift=0, flexion=0;
+    if (!input.reducedMotion && !traveling) {
+      if(!input.propPose && !input.sideStep)relaxSleeves(this.vrm);
       const forward = teacherForwardSign(this.vrm);
       const head = this.vrm.humanoid.getNormalizedBoneNode("head");
       const chest = this.vrm.humanoid.getNormalizedBoneNode("chest");
       const envelope = this.gestureAge < 1.2 ? Math.sin(Math.PI * this.gestureAge / 1.2) ** 2 : 0;
-      if (input.gesture === "nod" && head) {
-        this.acknowledgement = envelope;
-        head.rotateX(forward * .38 * envelope);
+      // Begin shifting weight before the hand reaches the board. Keep
+      // the stance as the eyes return to the class, then release it.
+      if(this.pointBlend>0){
+        lateral=(this.pointSide==="left"?1:-1)*THREE.MathUtils.smoothstep(this.pointBlend,0,.73)*(.51+.19*focusWeight);
+        const spine=this.vrm.humanoid.getNormalizedBoneNode("spine");
+        // Let the torso follow the lower line a little, keeping the feet
+        // and pointing ray fixed as the teacher looks back to the class.
+        const low=head ? THREE.MathUtils.smoothstep(head.getWorldPosition(new THREE.Vector3()).y-this.pointTarget.y,
+          .2*this.vrm.scene.scale.y,.55*this.vrm.scene.scale.y) : 0;
+        chest?.rotateX(forward*.065*focusWeight*low);
+        spine?.rotateZ(-forward*.092*lateral);
+        head?.rotateZ(forward*.04*lateral);
       }
-      // Pointing already supplies the explanatory gesture; avoid a two-arm shrug.
-      if (input.gesture === "emphasize" || (input.gesture === "explain" && this.pointBlend <= .001)) {
-        const emphasis = input.gesture === "emphasize";
-        if (emphasis) { head?.rotateX(forward * .08 * envelope); chest?.rotateX(forward * .07 * envelope); }
-        for(const side of ["right","left"] as const){
-          // Pointing owns its arm; the free hand can still underline the explanation.
-          const availability = side === this.pointSide ? 1-THREE.MathUtils.smootherstep(this.pointBlend,0,1) : 1;
-          const leadSide = this.gestureLeadSide;
-          const leading = side === leadSide;
-          // Explain once at speech onset with a visible presenting hand above the waist.
-          // Emphasis reaches higher and adds the supporting hand; neither repeats on a timer.
-          if (!emphasis && !leading) continue;
-          const t=this.gestureAge/(emphasis?2.6:3.4);
-          const amount=emphasis ? THREE.MathUtils.smootherstep(t,0,.24)*(1-THREE.MathUtils.smootherstep(t,.76,1)) : t>0&&t<1?Math.sin(Math.PI*t)**2:0;
-          const target = presentingHandTarget(this.vrm,side,emphasis,Math.sin(Math.PI*THREE.MathUtils.clamp((t-.24)/.52,0,1))**2);
-          if(target && amount>0){
-            const accompaniment = emphasis ? 1-.35*THREE.MathUtils.smootherstep(this.pointBlend,0,1) : 1;
-            aimArm(this.vrm,side,target,amount*.96*availability*accompaniment,"open");
+      if (input.gesture === "nod" && head) {
+        // A small chin dip, a brief hold and a slower return. Let the
+        // chest follow the chin rather than bowing the whole torso.
+        const t=this.gestureAge;
+        this.acknowledgement=THREE.MathUtils.smoothstep(t,.04,.49)*(1-THREE.MathUtils.smoothstep(t,.6,1.25));
+        nod(this.vrm,.196*this.acknowledgement);
+        const follow=THREE.MathUtils.smoothstep(t,.16,.6)*(1-THREE.MathUtils.smoothstep(t,.65,1.34));
+        chest?.rotateX(forward*.026*follow);
+        if(!input.target && !input.propPose && this.pointBlend<=.001)forwardShift=.009*follow;
+      }
+      const cue=input.gesture;
+      const free=(this.pointBlend<=.001 || this.openFromPoint) && !input.target;
+      if (!input.propPose && (cue==="emphasize" || (free && (cue==="explain" || cue==="invite")))) {
+        const side=cue==="invite"?input.side:this.gestureLeadSide;
+        const stroke=speakingStroke(cue,this.gestureAge,this.speechStrength);
+        const transfer=1-THREE.MathUtils.smootherstep(this.pointBlend,0,1);
+        if(this.openFromPoint)stroke.open*=transfer;
+        this.stroke=stroke.open;
+        const sign=side==="left"?1:-1;
+        if(free){
+          lateral=THREE.MathUtils.lerp(lateral,sign*(cue==="invite" ? .24 : cue==="emphasize" ? .21 : .29)*stroke.support,transfer);
+          forwardShift=(cue==="invite" ? .042 : cue==="emphasize" ? .029 : .006)*stroke.support*transfer;
+          if(cue==="explain"){
+            // Counterbalance the pelvis while keeping the face toward the class.
+            const spine=this.vrm.humanoid.getNormalizedBoneNode("spine");
+            spine?.rotateZ(forward*.064*lateral);
+            if(spine)head?.rotateZ(-forward*.045*lateral);
+            chest?.rotateY(sign*.065*stroke.sweep);
+            if(chest)head?.rotateY(-sign*.05*stroke.sweep);
           }
         }
+        if(cue==="invite"){
+          chest?.rotateX(forward*.095*stroke.lift*transfer);
+          head?.rotateZ(-forward*sign*.085*stroke.lift*transfer);
+        }else if(cue==="emphasize"){
+          head?.rotateX(forward*.08*envelope);
+          chest?.rotateX(forward*.07*envelope);
+        }
+        presentArm(this.vrm,side,stroke,side===this.pointSide && !this.openFromPoint ? transfer : 1);
+        if(cue==="emphasize" && free){
+          presentArm(this.vrm,side==="left"?"right":"left",speakingStroke(cue,this.gestureAge,this.speechStrength,true));
+        }
       }
-      if (this.state === "listen" && head) {
-        head.rotateZ(.045 * Math.min(1, this.listeningAge / .5));
-        // Acknowledge entering attentive listening once, then let the idle motion settle.
-        const t=(this.listeningAge-.25)/1.25;
-        const acknowledgement=t>0&&t<1 ? Math.sin(Math.PI*t)**2 : 0;
-        head.rotateX(forward * .12*acknowledgement);
-        chest?.rotateX(forward * .025*acknowledgement);
+      if(resting || listening){
+        ({lateral,forwardShift,flexion}=this.quietPosture.apply(this.vrm));
       }
     }
     // Keep the torso upright while working; lateral reach comes from the arm
     // and side steps, not from translating the pelvis away from planted feet.
     this.boardPostureWeight=THREE.MathUtils.damp(this.boardPostureWeight,
-      input.propPose?.kind==="erase" || input.sideStep ? 1 : 0,8,delta);
+      input.propPose?.kind==="erase" || (input.sideStep && Math.cos(this.vrm.scene.rotation.y)<0) ? 1 : 0,8,delta);
     for(const name of ["hips","spine","chest","upperChest"] as const){
       const bone=this.vrm.humanoid.getNormalizedBoneNode(name);if(!bone)continue;
       const q=bone.quaternion;
@@ -394,16 +533,25 @@ export class TeacherMotion {
       q.slerp(yaw,this.boardPostureWeight);
     }
     // Preserve the recorded gait and add a restrained, relaxed upper-body lean.
-    // Fade with actual travel speed so pivots and stopped poses do not bow.
-    const walkRelaxation=input.moving && !input.sideStep && !input.reducedMotion
-      ? THREE.MathUtils.smoothstep(input.speed,.08,.8)*(input.turning?(input.departureWalkBlend??0):1) : 0;
-    this.relaxedWalkWeight=THREE.MathUtils.damp(this.relaxedWalkWeight,walkRelaxation,6,delta);
     applyRelaxedWalkPosture(this.vrm,this.relaxedWalkWeight);
     // Solve after torso gestures so a small emphasis lean does not shift the aim.
-    if (this.pointBlend > .001) aimArm(this.vrm, this.pointSide, this.pointTarget, THREE.MathUtils.smootherstep(this.pointBlend,0,1));
+    const pointProgress=THREE.MathUtils.smootherstep(this.pointBlend,0,1);
+    const opening=this.openFromPoint ? raisedArm(this.vrm,this.pointSide) : undefined;
+    const pointingPose=this.pointBlend>.001 ? aimArm(this.vrm,this.pointSide,this.pointTarget,pointProgress) : undefined;
+    // Look toward the right-side teaching position as the chalk comes
+    // away. The camera is behind the writer and would turn the head the wrong way.
+    if(writing && input.propPose){
+      const release=input.propPose.writingRelease??0;
+      const origin=this.vrm.humanoid.getNormalizedBoneNode("head")?.getWorldPosition(new THREE.Vector3());
+      if(origin){
+        const away=origin.clone().add(new THREE.Vector3(.64,0,-1));
+        audience.copy(input.propPose.target).lerp(away,release);
+        applyTeacherAttention(this.vrm,audience,.88);
+      }
+    }
     if(input.propPose && input.propPose.weight>0){
       const prop=input.propPose;
-      applyTeacherAttention(this.vrm,prop.target,prop.weight);
+      if(!writing)applyTeacherAttention(this.vrm,prop.target,prop.weight);
       if(prop.kind==="write")aimArm(this.vrm,prop.side,prop.target,prop.weight,"write");
       if(prop.kind!=="erase")for(const finger of ["Index","Middle","Ring","Little"] as const)for(const part of ["Proximal","Intermediate","Distal"] as const){
         const joint=this.vrm.humanoid.getNormalizedBoneNode(`${prop.side}${finger}${part}`);
@@ -420,8 +568,8 @@ export class TeacherMotion {
       }
     }
     // Keep the target; solve eyes only after the body reaches its final pose.
-    const gazeTarget = audience.lerp(this.pointTarget, focusWeight);
-    if(input.propPose)gazeTarget.lerp(input.propPose.target,input.propPose.weight);
+    const gazeTarget = audience.lerp(this.pointTarget, eyeFocus);
+    if(input.propPose && !writing)gazeTarget.lerp(input.propPose.target,input.propPose.weight);
     // Pose continuity also covers clip changes and releasing a pointing gesture.
     // Preserve turn/point entries and the release of spoken gestures after all procedural gestures, so offsets
     // never apply the outgoing gesture twice. Decay only the mismatch, not the clip.
@@ -431,7 +579,12 @@ export class TeacherMotion {
       // Let a finished speech beat settle gently; keep locomotion and pointing responsive.
       this.poseOffsetDuration = enteringPoint ? 1.2 : endingBeat && !enteringTurn ? .95 : .65;
       this.poseOffsets.clear();
-      entryPose.forEach((pose,bone)=>this.poseOffsets.set(bone,{rotation:pose.rotation.multiply(bone.quaternion.clone().invert()),position:pose.position.sub(bone.position)}));
+      entryPose.forEach((pose,bone)=>{
+        // The balance pass already retains the previous shift. Replaying
+        // the solved hips here would double it on gesture changes.
+        if(!enteringTurn && this.lowerBodyBones.has(bone))return;
+        this.poseOffsets.set(bone,{rotation:pose.rotation.multiply(bone.quaternion.clone().invert()),position:pose.position.sub(bone.position)});
+      });
     }
     const offsetWeight=1-THREE.MathUtils.smootherstep(this.poseOffsetAge/this.poseOffsetDuration,0,1);
     if(offsetWeight>0)this.poseOffsets.forEach((offset,bone)=>{
@@ -441,12 +594,29 @@ export class TeacherMotion {
       bone.quaternion.premultiply(new THREE.Quaternion().slerp(offset.rotation,weight));
       bone.position.addScaledVector(offset.position,weight);
     });
+    const guide=opening ?? this.guidePoint;
+    if(pointingPose && !input.propPose)guide?.(pointingPose,pointProgress);
     this.poseOffsetAge+=delta;
     this.transition.apply(delta);
     this.sampleKnees("blended");
-    if(!input.sideStep)this.footContact.apply(delta,input.moving && !input.reducedMotion,input.turning);
+    // Use a planted turn only when there is no direct first stride.
+    if(!input.sideStep && !turn && (!gait || gaitWeight<1))
+      this.footContact.apply(delta,!gait && input.moving && !input.reducedMotion,input.turning);
+    if(gait)this.gait.apply(gait,turn ? 1 : gaitWeight);
+    if(turn && this.pivoting)this.turning.apply(turn,!!gait);
+    if(!traveling && !gait && !input.sideStep && !input.reducedMotion && !input.propPose && !this.standingRecovery.active){
+      this.balance.stand(delta,lateral,forwardShift,flexion);
+    }else{
+      this.balance.reset();
+      if(gait && (!input.turning || gait.path.departure))this.balance.walk(gait.envelope);
+    }
     this.sampleKnees("contact");
     this.standingRecovery.apply(delta);
+    // The wrist must follow the rendered forearm. When the arm is changing
+    // from a palm-up offer, joint damping can lag the planned pose by several
+    // frames. Re-aim here, before the final angular speed limiter.
+    if(pointingPose && !input.propPose)
+      aimIndex(this.vrm,this.pointSide,this.pointTarget,THREE.MathUtils.smoothstep(pointProgress,.27,.8),false);
     // IK may rewrite joints after blending. Bound the final rendered pose too,
     // without adding another low-pass delay to ordinary foot contact.
     const solvedFeet = import.meta.env.DEV ? (["leftFoot","rightFoot"] as const).map(name=>{
@@ -454,9 +624,18 @@ export class TeacherMotion {
       return bone ? {bone,position:bone.getWorldPosition(new THREE.Vector3())} : null;
     }) : [];
     this.outputLimit.apply(delta);
-    this.boardSideStep.apply(input.sideStep);
-    this.standingRecovery.confirmSettled();
     this.postIkError=solvedFeet.map(foot=>foot ? foot.bone.getWorldPosition(new THREE.Vector3()).distanceTo(foot.position) : 0);
+    this.boardSideStep.apply(input.sideStep);
+    if(this.dynamics && !input.reducedMotion){
+      this.dynamics.apply(delta,{
+        moving:input.moving, turning:input.turning, lateral:!!input.sideStep && input.moving,
+        speaking:input.speaking, pointing:pointingPose ? this.pointSide : undefined,
+        prop:input.propPose, contacts:this.footSupportState,
+      });
+      if(pointingPose && !input.propPose)
+        aimIndex(this.vrm,this.pointSide,this.pointTarget,THREE.MathUtils.smoothstep(pointProgress,.27,.8),false);
+    }
+    this.standingRecovery.confirmSettled();
     // A held rigid prop is a positional constraint, not another delayed pose.
     // Re-solve the small contact residual after smoothing; acquisition/release
     // ramps the constraint, while the ring always keeps its own trajectory.
@@ -514,6 +693,11 @@ export function aimArm(vrm: VRM, side: "left" | "right", target: THREE.Vector3, 
   const lower = vrm.humanoid.getNormalizedBoneNode(`${side}LowerArm`);
   const hand = vrm.humanoid.getNormalizedBoneNode(`${side}Hand`);
   if (!upper || !lower || !hand) return;
+  if(handPose==="point" || handPose==="open"){
+    const elevation=target.y-upper.getWorldPosition(new THREE.Vector3()).y;
+    const reach=(lower.position.length()+hand.position.length())*vrm.scene.getWorldScale(new THREE.Vector3()).y;
+    reachShoulder(vrm,side,weight*(handPose==="point"?1:.7),THREE.MathUtils.smoothstep(elevation,0,Math.max(.001,reach*.85)));
+  }
   const joints = [upper, lower];
   const original = joints.map(joint => joint.quaternion.clone());
   const world = new THREE.Quaternion(), parent = new THREE.Quaternion();
@@ -555,17 +739,40 @@ export function aimArm(vrm: VRM, side: "left" | "right", target: THREE.Vector3, 
   // The talk clip must not retain a bent wrist on top of the presenting pose.
   if(handPose === "open" || handPose === "grip")hand.quaternion.slerp(new THREE.Quaternion(),weight);
   if(handPose!=="grip")applyHandPose(vrm, handPose==="write"?"point":handPose, side, weight);
+  if(handPose==="point" || handPose==="write")aimIndex(vrm,side,target,weight,handPose==="write");
+  return {shoulder,elbow:bentElbow,wrist:handGoal};
+}
+
+function aimIndex(vrm:VRM, side:"left"|"right", target:THREE.Vector3, weight:number, writing:boolean){
+  const hand=vrm.humanoid.getNormalizedBoneNode(`${side}Hand`);
+  if(!hand || weight<=0)return;
+  const world=new THREE.Quaternion(),parent=new THREE.Quaternion();
+  const origin=new THREE.Vector3(),endpoint=new THREE.Vector3(),direction=new THREE.Vector3();
   const indexBase = vrm.humanoid.getNormalizedBoneNode(`${side}IndexProximal`);
   const indexTip = vrm.humanoid.getNormalizedBoneNode(`${side}IndexDistal`);
-  if ((handPose === "point" || handPose === "write") && indexBase && indexTip) {
+  if (indexBase && indexTip) {
     const originalHand=hand.quaternion.clone();
     // Start from a neutral wrist. The arm solver carries the large directional
     // change; never fold the cuff to force an otherwise unreachable pointing ray.
     hand.quaternion.identity();
-    vrm.scene.updateMatrixWorld(true);
     indexBase.getWorldPosition(origin); indexTip.getWorldPosition(endpoint);
-    direction.copy(target);if(handPose==="write")direction.z-=.25;direction.sub(origin).normalize();
-    world.setFromUnitVectors(endpoint.sub(origin).normalize(), direction);
+    const ray=endpoint.sub(origin).normalize();
+    direction.copy(target);
+    if(writing){
+      direction.z-=.25;
+      direction.sub(origin);
+    }else{
+      // Rotating the wrist also moves the knuckle. Find the point along
+      // the finger ray at the target's radius from the wrist, then rotate
+      // that point onto the target. Keep a safe fallback for near targets.
+      const wrist=hand.getWorldPosition(new THREE.Vector3());
+      direction.sub(wrist);
+      const offset=origin.sub(wrist);
+      offset.addScaledVector(ray,-offset.dot(ray));
+      const alongSq=direction.lengthSq()-offset.lengthSq();
+      if(alongSq>1e-8)ray.multiplyScalar(Math.sqrt(alongSq)).add(offset).normalize();
+    }
+    world.setFromUnitVectors(ray, direction.normalize());
     const correction=world.angleTo(new THREE.Quaternion());
     if(correction>.7)world.slerpQuaternions(new THREE.Quaternion(),world.clone(),.7/correction);
     hand.parent?.getWorldQuaternion(parent);

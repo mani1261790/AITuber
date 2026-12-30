@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {rightStageX} from "./stage-locomotion.ts";
+import {rightStageX,stageStandingPose} from "./stage-locomotion.ts";
 import {StagePropMotion,handwritingDuration} from "./stage-prop-motion.ts";
 it("waits until the teacher arrives before writing or lowering the screen, then releases the pose",()=>{
  for(const kind of ["write","screen"] as const){
@@ -9,7 +9,7 @@ it("waits until the teacher arrives before writing or lowering the screen, then 
   for(let i=0;i<720;i++){
    const frame=motion.update(action,i===0,1/60)!;expect(frame.progress).toBeGreaterThanOrEqual(previous);previous=frame.progress;peak=Math.max(peak,frame.weight);
   }
-  const done=motion.update(action,false,1/60)!;expect(done.done).toBe(true);expect(done.progress).toBe(1);expect(done.weight).toBe(0);expect(done.yaw).toBe(0);expect(peak).toBeGreaterThan(.99);
+  const done=motion.update(action,false,1/60)!;expect(done.done).toBe(true);expect(done.progress).toBe(1);expect(done.weight).toBe(0);expect(done).toMatchObject(stageStandingPose("right"));expect(peak).toBeGreaterThan(.99);
   expect(motion.update({id:"b",kind},false,1/60)!.progress).toBe(0);
   expect(motion.update(undefined,false,1/60)).toBeNull();
  }
@@ -173,4 +173,21 @@ it("holds the chalk at the board while the spoken introduction finishes",()=>{
  expect(frame.pose.target.distanceTo(held)).toBe(0);
  for(let i=0;i<60;i++)frame=motion.update({...action,writingPaused:false},true,1/60)!;
  expect(frame.writingElapsed).toBeGreaterThan(1);
+});
+
+it("lifts the chalk off the final point without continuing the stroke during release",()=>{
+ const motion=new StagePropMotion(),action={id:"write",kind:"write" as const};
+ for(let i=0;i<150;i++)motion.update(action,true,1/60);
+ const stop={...action,writingComplete:true};
+ const end=motion.update(stop,true,0)!.pose.target;
+ let depth=end.z;
+ for(let i=0;i<66;i++){
+  const frame=motion.update(stop,true,1/60)!;
+  expect(frame.pose.target.x).toBeCloseTo(end.x,6);
+  expect(frame.pose.target.y).toBeCloseTo(end.y,6);
+  expect(frame.pose.target.z).toBeGreaterThanOrEqual(depth);
+  depth=frame.pose.target.z;
+  if(i>30)expect(frame.pose.wristRoll).toBeCloseTo(0);
+ }
+ expect(depth-end.z).toBeCloseTo(.15);
 });

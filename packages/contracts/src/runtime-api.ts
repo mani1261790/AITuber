@@ -30,7 +30,7 @@ export interface FixedSessionView {
   readonly afterClassAnswers: readonly AfterClassAnswerView[];
 }
 
-export type TeachingGesture = "idle" | "listen" | "explain" | "emphasize" | "nod";
+export type TeachingGesture = "idle" | "listen" | "explain" | "emphasize" | "nod" | "invite";
 
 export type StagePosition = "left" | "center" | "right";
 export type StageCamera = "lecture" | "material" | "board";

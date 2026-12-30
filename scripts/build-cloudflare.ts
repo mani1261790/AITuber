@@ -1,3 +1,4 @@
+import { teacherModelUrl, teacherNoticeUrl } from "../apps/classroom/src/teacher-model.ts";
 import { cp, mkdir, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -14,9 +15,9 @@ await cp("apps/operator/dist","dist/cloudflare/operator",{recursive:true});
 // Keep the original/refined teacher models for the hosted motion lab.
 await rm("dist/cloudflare/models/candidates",{recursive:true,force:true});
 
-const hostedTeacher = await stat("dist/cloudflare/models/teacher-floral-v10.vrm");
+const hostedTeacher = await stat(join("dist/cloudflare", teacherModelUrl));
 if(hostedTeacher.size > 25*1024*1024) throw new Error("Hosted teacher exceeds the static asset size limit");
-await stat("dist/cloudflare/models/teacher-floral-v10-NOTICE.md");
+await stat(join("dist/cloudflare", teacherNoticeUrl));
 
 // Japanese PDF extraction uses private binding requests to these static CMaps/fonts.
 const requireServer = createRequire(new URL("../apps/server/package.json", import.meta.url));

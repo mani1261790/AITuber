@@ -1,12 +1,12 @@
 import {eraserHeldTransform,eraserHandOrientation} from "./eraser-grip.ts";
 import { createBlackboardEraser, disposeBlackboardEraser } from "./blackboard-eraser.ts";
 import { eraserWorldPoint, eraserStandingX, eraseDurationFor, type EraseArea } from "./board-erase.ts";
-import { rightStageX } from "./stage-locomotion.ts";
+import { rightStageX, stageStandingPose } from "./stage-locomotion.ts";
 import * as THREE from "three";
 export type StagePropAction = { id:string; kind:"write"|"screen"|"screen-up"; eraseFirst?:boolean; eraseArea?:EraseArea|undefined; writingDuration?:number; writingComplete?:boolean; writingPaused?:boolean };
 export interface StagePropPose {
  kind:"write"|"screen"|"erase"; weight:number; target:THREE.Vector3; side:"left"|"right";
- grip:number; wristRoll:number;
+ grip:number; wristRoll:number; writingRelease?:number;
 }
 // The sheet ends at x=.908; keep the cord and the whole hand outside it,
 // with extra depth clearance for fingers when the grip opens on release.
@@ -94,15 +94,23 @@ export class StagePropMotion {
   const returnCord=ease((this.age-(raising?2.9:4.8))/(raising?1:1.3));
   const depth=raising?.3:.95;
   const handle=new THREE.Vector3(screenCordX,2.55-pull*depth*(1-returnCord),screenGripZ);
-  const target=writing?loopingHandwritingPoint(writingElapsed):new THREE.Vector3(screenCordX,2.55-pull*depth,screenGripZ);
+  // Once writing stops, lift off the last stroke before lowering the arm.
+  // Keep the reveal clock separate from this physical release.
+  const releaseAge=this.stopAge===null?0:this.age-this.stopAge;
+  const penTime=Math.max(0,writingElapsed-releaseAge);
+  const target=writing?loopingHandwritingPoint(penTime):new THREE.Vector3(screenCordX,2.55-pull*depth,screenGripZ);
+  if(writing)target.z+=.15*ease(releaseAge/.46);
   if(!writing)target.lerp(new THREE.Vector3(rightStageX-.22,1.26,.85),ease((this.age-(raising?2.95:4.75))/1.25));
   const grip=writing?weight:ease((this.age-1.3)/.4)*(1-release);
-  const wristRoll=writing && this.age>1.2 ? .055*Math.sin(writingElapsed*14) : 0;
+  const wristRoll=writing && this.age>1.2 ? .055*Math.sin(penTime*14)*(1-ease(releaseAge/.4)) : 0;
   const done=this.age>=duration;
   const frame={phase:!this.arrived?"approach":writing?(this.stopAge===null?"write":"settle"):this.age<1.3?"reach":this.age<1.8?"grasp":this.age<(raising?2.5:4.2)?"pull":this.age<(raising?2.95:4.75)?"release":this.age<(raising?4.5:6.1)?"lower":"settle",
     kind:writing?"write" as const:"screen" as const,progress,weight,handle,done:done&&!this.returningFirst,writingElapsed:writing?writingElapsed:0,eraseElapsed:writing && action.eraseFirst?eraseDurationFor(action.eraseArea):0,
-    x:writing?boardWritingX:rightStageX,yaw:done&&!this.returningFirst?0:writing?Math.PI:-.65,
-    pose:{kind:writing?"write":"screen",weight,target,side:writing?"left":"right",grip,wristRoll} satisfies StagePropPose};
+    // Start clearing the writing as soon as the hand is down. The server
+    // acknowledges the ink first and then waits for this same destination.
+    ...(done && !this.returningFirst ? stageStandingPose("right")
+      : {x:writing?boardWritingX:rightStageX,yaw:writing?Math.PI:-.65}),
+    pose:{kind:writing?"write":"screen",weight,target,side:writing?"left":"right",grip,wristRoll,writingRelease:ease(releaseAge/1.1)} satisfies StagePropPose};
   if(done && this.returningFirst){this.returningFirst=false;this.stage=action.eraseFirst?"erase":"write";this.age=0;this.arrived=false;}
   return frame;
  }

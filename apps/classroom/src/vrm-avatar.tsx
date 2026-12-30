@@ -1,3 +1,7 @@
+import { showBodyReference } from "./body-reference.ts";
+import { fitTeacherOutfit, type OutfitFit } from "./outfit-fit.ts";
+import type { WholeBodyDynamics } from "./whole-body-dynamics.ts";
+import type { GaitSampler } from "./walking-gait.ts";
 import { boardSpeechRevealElapsed } from "./board-reveal.ts";
 import {eraserPalmPosition} from "./eraser-grip.ts";
 import { paintBoardErase, eraseDurationFor, boardEraseArea, type EraseArea } from "./board-erase.ts";
@@ -6,7 +10,8 @@ import {StagePropMotion, StagePropVisuals, type StagePropAction} from "./stage-p
 import {applyAuthoredVertexColors} from "./authored-vertex-colors.ts";
 import { connectHairCollisions } from "./hair-collisions.ts";
 import { lecturePixelRatio } from "./render-resolution.ts";
-import { teacherModelUrl } from "./teacher-model.ts";
+import { lectureTeacher } from "./lecture-teacher.ts";
+import type { createSecondaryMotion } from "./secondary-motion.ts";
 import { SpringSimulation } from "./spring-simulation.ts";
 import { updateLessonTexture, setLessonMap } from "./lesson-texture-resource.ts";
 import { connectGarmentCollisions } from "./garment-collisions.ts";
@@ -20,9 +25,10 @@ import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-import { AnimeLook, type ClassroomLook } from "./anime-look.ts";
+import { AnimeLook, originalSkin, type SkinTone, type ClassroomLook } from "./anime-look.ts";
 import { AvatarGrounding, floorHeight } from "./avatar-grounding.ts";
 import { StageLocomotion, stageStandingPose } from "./stage-locomotion.ts";
+import { lessonPoint } from "./point-target.ts";
 import { TeacherMotion } from "./teacher-motion.ts";
 
 import type { LessonImage } from "./lesson-texture.tsx";
@@ -32,7 +38,34 @@ type AvatarMotion = "normal" | "mouth-open" | "pointing" | "reaction";
 export interface MotionPreviewOptions { pace: number; stride: number }
 
 export interface FrameDriver {step?: (delta:number)=>void;sample?:()=>{x:number;yaw:number}}
-export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null, materialReady = true, propAction, modelUrl = teacherModelUrl, look = "anime", listening = false, speaking, readSpeechClock, readSpeechLevel, inspectFeet = false, inspectFace = false, preview, state, mouthOpen, targetId, lessonImage = null, projecting = false, onSelect, direction, onStageComplete, onStageProgress, onReady }: { frameDriver?: FrameDriver | undefined; readPointTarget?: (()=>string|null|undefined)|undefined; autoPointTarget?: string | null; materialReady?: boolean; propAction?: StagePropAction | undefined; modelUrl?: string; listening?: boolean; speaking?: boolean | undefined; readSpeechClock?: (()=>{elapsed:number;duration:number}|null)|undefined; readSpeechLevel?: (()=>number|undefined)|undefined; look?: ClassroomLook; inspectFeet?: boolean; inspectFace?: boolean; preview?: MotionPreviewOptions | undefined; direction?: LessonDirectionView | null | undefined; onReady?: (()=>void)|undefined; onStageComplete?: ((actionId: string) => void) | undefined; onStageProgress?: ((actionId: string, writingStarted?: boolean) => void) | undefined; state: AvatarMotion; mouthOpen: boolean; targetId: string | null; lessonImage?: LessonImage | null; projecting?: boolean; onSelect?: (id: string) => void }) {
+export interface MotionVariant {
+  frameDriver?: FrameDriver | undefined;
+  readPointTarget?: (()=>string|null|undefined) | undefined;
+  skinTone?: SkinTone;
+  fillLight?: boolean;
+  fabric?: boolean;
+  outfitFit?: OutfitFit | false;
+  softHem?: boolean;
+  inspectProfile?: boolean;
+  secondaryMotion?: typeof createSecondaryMotion | undefined;
+  modelUrl?: string;
+  gaitSampler?: GaitSampler | undefined;
+  bodyModel?: typeof WholeBodyDynamics | undefined;
+  testPose?: { x: number; yaw: number } | undefined;
+}
+
+export function VrmAvatar(props: MotionVariant & { autoPointTarget?: string | null; materialReady?: boolean; propAction?: StagePropAction | undefined; listening?: boolean; speaking?: boolean | undefined; readSpeechClock?: (()=>{elapsed:number;duration:number}|null)|undefined; readSpeechLevel?: (()=>number|undefined)|undefined; look?: ClassroomLook; inspectFeet?: boolean; inspectFace?: boolean; preview?: MotionPreviewOptions | undefined; direction?: LessonDirectionView | null | undefined; onReady?: (()=>void)|undefined; onStageComplete?: ((actionId: string) => void) | undefined; onStageProgress?: ((actionId: string, writingStarted?: boolean) => void) | undefined; state: AvatarMotion; mouthOpen: boolean; targetId: string | null; lessonImage?: LessonImage | null; projecting?: boolean; onSelect?: (id: string) => void }) {
+  // The lab supplies a complete variant, including deliberately disabled options.
+  const { frameDriver, readPointTarget, outfitFit = false, softHem = false, fabric = false, fillLight = false, skinTone = originalSkin, inspectProfile = false, secondaryMotion, bodyModel, testPose, gaitSampler, autoPointTarget = null, materialReady = true, propAction, modelUrl = lectureTeacher.modelUrl, look = "anime", listening = false, speaking, readSpeechClock, readSpeechLevel, inspectFeet = false, inspectFace = false, preview, state, mouthOpen, targetId, lessonImage = null, projecting = false, onSelect, direction, onStageComplete, onStageProgress, onReady } =
+    props.modelUrl === undefined ? { ...lectureTeacher, ...props } : props;
+  const profileRef = useRef(inspectProfile);
+  const toneRef = useRef(skinTone);
+  const fabricRef = useRef(fabric);
+  useEffect(() => { fabricRef.current = fabric; }, [fabric]);
+  const fillRef = useRef(fillLight);
+  useEffect(() => { fillRef.current = fillLight; }, [fillLight]);
+  useEffect(() => { profileRef.current = inspectProfile; }, [inspectProfile]);
+  useEffect(() => { toneRef.current = skinTone; }, [skinTone]);
   const inspectRef = useRef(inspectFeet);
   useEffect(() => { inspectRef.current = inspectFeet; }, [inspectFeet]);
   const faceInspectRef = useRef(inspectFace);
@@ -42,8 +75,8 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
   const lookRef = useRef(look);
   useEffect(() => { lookRef.current = look; }, [look]);
   const hostRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef({ readPointTarget, autoPointTarget, readSpeechClock, materialReady, propAction, listening, lessonImage, projecting, onSelect, direction, onStageComplete, onStageProgress, onReady, preview });
-  useEffect(() => { stageRef.current = { readPointTarget, autoPointTarget, readSpeechClock, materialReady, propAction, listening, lessonImage, projecting, onSelect, direction, onStageComplete, onStageProgress, onReady, preview }; }, [readPointTarget, autoPointTarget, readSpeechClock, materialReady, propAction, listening, lessonImage, projecting, onSelect, direction, onStageComplete, onStageProgress, onReady, preview]);
+  const stageRef = useRef({ testPose, readPointTarget, autoPointTarget, readSpeechClock, materialReady, propAction, listening, lessonImage, projecting, onSelect, direction, onStageComplete, onStageProgress, onReady, preview });
+  useEffect(() => { stageRef.current = { testPose, readPointTarget, autoPointTarget, readSpeechClock, materialReady, propAction, listening, lessonImage, projecting, onSelect, direction, onStageComplete, onStageProgress, onReady, preview }; }, [testPose, readPointTarget, autoPointTarget, readSpeechClock, materialReady, propAction, listening, lessonImage, projecting, onSelect, direction, onStageComplete, onStageProgress, onReady, preview]);
   const motionRef = useRef({ state, mouthOpen, speaking: speaking ?? mouthOpen, targetId });
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
 
@@ -72,6 +105,9 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
     scene.add(ambient, hemisphere);
     const animeLook = new AnimeLook();
     let appliedLook: ClassroomLook | null = null;
+    let appliedTone: SkinTone | null = null;
+    let appliedFabric = false;
+    let appliedFill = false;
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
     keyLight.position.set(-3, 5, 4);
     keyLight.castShadow = true; keyLight.shadow.mapSize.set(2048,2048);
@@ -148,6 +184,7 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
     };
     let animationFrame = 0;
     const clock = new THREE.Clock();
+    let updateSecondary: ReturnType<typeof createSecondaryMotion> | undefined;
     let springSimulation: SpringSimulation | null = null;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let destinationX = stageStandingPose("right").x;
@@ -202,7 +239,8 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
       renderer.domElement.dataset.environment = "fallback";
     });
     loader.register((parser) => new VRMLoaderPlugin(parser));
-    void loader.loadAsync(modelUrl).then((gltf) => {
+    void loader.loadAsync(modelUrl).then(async (gltf) => {
+      const reference = outfitFit === "base" ? await gltf.parser.getDependency("accessor", 1) : null;
       if (disposed) { VRMUtils.deepDispose(gltf.scene); return; }
       avatar = gltf.userData.vrm as VRM;
       // Keep the VRM 0.x facing correction separate from stage heading.
@@ -214,7 +252,11 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         avatar.scene.add(orientation);
         avatar.scene.updateMatrixWorld(true);
       }
-      applyAuthoredVertexColors(avatar);
+      applyAuthoredVertexColors(avatar, gltf.parser.json.extras?.aituberSilhouette !== undefined);
+      if (reference) showBodyReference(avatar.scene, reference);
+      else if (outfitFit) fitTeacherOutfit(avatar.scene, outfitFit);
+      if (import.meta.env.DEV) renderer.domElement.dataset.softHem = String(softHem);
+      if (import.meta.env.DEV) renderer.domElement.dataset.outfitFit = String(outfitFit);
       const garmentCollisions=connectGarmentCollisions(avatar);
       const hairCollisions=connectHairCollisions(avatar);
       renderer.domElement.dataset.hairCollisions=JSON.stringify(hairCollisions);
@@ -246,6 +288,7 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
       for(let i=0;i<20;i++)grounding.apply(avatar.scene,floorAt,1/30);
       avatar.springBoneManager?.setInitState();
       avatar.springBoneManager?.reset();
+      updateSecondary = secondaryMotion?.(avatar);
       springSimulation = new SpringSimulation([...(avatar.springBoneManager?.joints ?? [])].map(joint=>joint.bone));
       avatar.scene.traverse(object => { if (object instanceof THREE.Mesh) object.castShadow=true; });
       scene.add(avatar.scene);
@@ -265,7 +308,7 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         if(disposed)return;
         motionReady=true;setLoadState("ready");
       };
-      void TeacherMotion.load(loadedAvatar).then(controller => {
+      void TeacherMotion.load(loadedAvatar, gaitSampler, bodyModel).then(controller => {
         if (disposed) { controller.dispose(); return; }
         if(grounding)controller.setSolePoints(grounding.contactPoints());
         teacherMotion = controller;
@@ -279,7 +322,15 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
     }).catch(() => { if (!disposed) setLoadState("error"); });
 
     const updateCamera = (cameraDelta: number) => {
-      if (faceInspectRef.current && avatar) {
+      if (profileRef.current && avatar) {
+        // Track only horizontal travel so torso motion stays visible.
+        const {x,z} = avatar.scene.position;
+        camera.position.set(x, 2.14, z + 4.6);
+        camera.lookAt(x, 2.14, z);
+        camera.fov = 21;
+        camera.updateMatrixWorld(true);
+        renderer.domElement.dataset.camera="inspection-profile";
+      } else if (faceInspectRef.current && avatar) {
         const head=avatar.humanoid.getRawBoneNode("head");
         if(head){
           const focus=head.getWorldPosition(new THREE.Vector3());
@@ -322,8 +373,13 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
       if(frameDriver)fixedTime+=delta;
       animeLook.update(delta);
       const time = frameDriver ? fixedTime : clock.elapsedTime;
-      if (appliedLook !== lookRef.current) {
-        appliedLook = lookRef.current; animeLook.apply(appliedLook);
+      if (appliedLook !== lookRef.current || appliedFill !== fillRef.current || appliedFabric !== fabricRef.current) {
+        appliedFabric = fabricRef.current;
+        appliedFill = fillRef.current;
+        appliedLook = lookRef.current;
+        animeLook.apply(appliedLook, appliedFill, appliedFabric);
+        if (import.meta.env.DEV) renderer.domElement.dataset.fabric = String(appliedFabric);
+        if (import.meta.env.DEV) renderer.domElement.dataset.fillLight = String(appliedFill);
         // Retain cel colors and skin shadow separation instead of the filmic highlight washout.
         // Projected teaching materials bypass tone mapping through their own materials.
         renderer.toneMapping = appliedLook === "anime" ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
@@ -332,6 +388,12 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         keyLight.intensity = appliedLook === "anime" ? 1.3 : 1.8;
         rimLight.intensity = appliedLook === "anime" ? .2 : .45;
         renderer.domElement.dataset.look = appliedLook;
+        appliedTone = null;
+      }
+      if (appliedTone !== toneRef.current) {
+        appliedTone = toneRef.current;
+        animeLook.setSkinTone(appliedLook, appliedTone);
+        if(import.meta.env.DEV) renderer.domElement.dataset.skinTone = JSON.stringify(appliedTone);
       }
 
       if(texture && currentImage?.mediaSurface && currentImage.mediaSurface.revision!==mediaRevision){texture.needsUpdate=true;mediaRevision=currentImage.mediaSurface.revision;}
@@ -421,7 +483,10 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         const regions = stageRef.current.projecting ? currentImage?.regions : currentImage?.boardRegions;
         const listening = stageRef.current.listening && !motionRef.current.speaking;
         const authoredTarget = stageRef.current.readPointTarget?.();
-        const targetId = listening ? null : authoredTarget !== undefined ? authoredTarget : direction ? direction.targetId ?? (direction.phase === "speaking" ? stageRef.current.autoPointTarget : null) : stageRef.current.autoPointTarget ?? motionRef.current.targetId;
+        // An intentional pause or invitation should keep eye contact, even if
+        // the transcript happens to mention an on-screen label.
+        const autoPoint = direction?.phase === "speaking" && !["invite","idle","nod","listen"].includes(direction.gesture ?? "");
+        const targetId = listening ? null : authoredTarget !== undefined ? authoredTarget : direction ? direction.targetId ?? (autoPoint ? stageRef.current.autoPointTarget : null) : stageRef.current.autoPointTarget ?? motionRef.current.targetId;
         const gesture = listening ? "listen" : direction?.gesture ?? (motionRef.current.speaking ? "explain" : "idle");
         const region = regions?.find(r=>r.id===targetId);
         // A supplemental answer may have a focus but no stage command. Keep the
@@ -430,6 +495,8 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
           // Authored cue gaps release the arm without walking back across the stage.
           destinationX = stageStandingPose(direction.position,authoredTarget === undefined && Boolean(targetId)).x;
         }
+        const testPose = !propAction && !reducedMotion ? stageRef.current.testPose : undefined;
+        if (testPose) destinationX = testPose.x;
         if (time-lastCameraCheck > 1) {
           lastCameraCheck = time;
           const teacherBounds = new THREE.Box3();
@@ -444,11 +511,11 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         }
         const startX=avatar.scene.position.x;
         avatar.scene.position.z=THREE.MathUtils.damp(avatar.scene.position.z,propFrame?.kind==="erase"?.65:.6,5,delta);
-        const locomotionState=teacherMotion&&locomotion&&!reducedMotion&&!stageRef.current.preview ? (propFrame?.yaw===Math.PI && Math.abs(Math.atan2(Math.sin(locomotion.yaw-Math.PI),Math.cos(locomotion.yaw-Math.PI)))<.05 && (locomotion.phase==="idle" || locomotion.sidestepping) ? locomotion.updateSideStep(delta,propFrame.x) : locomotion.update(delta,propFrame?.x ?? destinationX,propFrame?.yaw ?? (Math.abs(destinationX+.65)<.1?0:destinationX< -1?.26:-.26),...teacherMotion.turnDurations,teacherMotion.turnRotationProgress)):null;
+        const locomotionState=teacherMotion&&locomotion&&!reducedMotion&&!stageRef.current.preview ? (propFrame?.yaw===Math.PI && Math.abs(Math.atan2(Math.sin(locomotion.yaw-Math.PI),Math.cos(locomotion.yaw-Math.PI)))<.05 && (locomotion.phase==="idle" || locomotion.sidestepping) ? locomotion.updateSideStep(delta,propFrame.x) : locomotion.update(delta,propFrame?.x ?? destinationX,propFrame?.yaw ?? testPose?.yaw ?? (Math.abs(destinationX+.65)<.1?0:destinationX< -1?.26:-.26),...teacherMotion.turnDurations,teacherMotion.turnRotationProgress)):null;
         const distance = destinationX-avatar.scene.position.x;
         const travelling = Math.abs(distance) > .18;
         const travelFacing = Math.sign(distance)*Math.PI/2;
-        const standingFacing = Math.abs(destinationX + .65) < .1 ? 0 : avatar.scene.position.x < -1 ? .26 : -.26;
+        const standingFacing = testPose?.yaw ?? (Math.abs(destinationX + .65) < .1 ? 0 : avatar.scene.position.x < -1 ? .26 : -.26);
         const facing = travelling ? travelFacing : standingFacing;
         avatar.scene.rotation.y = THREE.MathUtils.damp(avatar.scene.rotation.y,facing,7,delta);
         const aligned = Math.abs(avatar.scene.rotation.y-travelFacing)<.3;
@@ -462,7 +529,8 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         if(import.meta.env.DEV && locomotionState){renderer.domElement.dataset.travelSpeed=String(locomotionState.speed);renderer.domElement.dataset.travelPhase=locomotionState.phase;renderer.domElement.dataset.turnProgress=String(locomotionState.turnProgress);}
         const walking = locomotionState ? locomotionState.phase!=="idle" : !reducedMotion && (travelling || Math.abs(walkVelocity)>.03);
         gaitPhase += Math.abs(step)*8.2/(stageRef.current.preview?.stride ?? 1);
-        const targetY = region ? 3.44-(region.y+region.height/2)*2.61 : 1.6;
+        const detail=region ? lessonPoint(stageRef.current.projecting ? screen : board,region) : null;
+        const targetY=detail?.y ?? 1.6;
         const elevation = teacherMotion && !stageRef.current.preview ? 0 : fallbackPointingElevation(avatar,avatar.scene.position.x < -1,targetY);
         const gestureMotion = { ...motionRef.current, state: region && (direction ? direction.phase === "speaking" || direction.phase === "pointing" : motionRef.current.speaking) ? "pointing" as const : "normal" as const };
         const activeGesture = gestureMotion.state === "pointing" ? targetId ?? null : null;
@@ -472,17 +540,18 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         // Aim at the camera that will render this frame, including inspection views.
         updateCamera(delta);
         if (teacherMotion && !stageRef.current.preview) {
-          const target = region && activeGesture && !walking ? new THREE.Vector3(-3.85+(region.x+region.width/2)*4.76,targetY,-.06) : null;
+          const target = activeGesture && !walking ? detail : null;
           const speechLevel=speechLevelRef.current?.();
-          teacherMotion.update(delta, { sideStep:locomotionState?.sidestepping ? {progress:locomotionState.lateralProgress,start:locomotionState.lateralStart,goal:locomotionState.lateralGoal} : undefined, propPose:propFrame?.pose, cameraPosition: camera.position, speechLevel, speed: Math.abs(avatar.scene.position.x-startX)/Math.max(delta,.001), moving: walking, speaking: motionRef.current.speaking,
-            target, holdPointing: authoredTarget !== undefined && authoredTarget !== null, side: avatar.scene.position.x < -1 ? "left" : "right", reducedMotion, gesture, actionId: direction?.actionId, pointActionId: direction?.phase === "pointing" ? direction.actionId : undefined, turning: locomotionState ? locomotionState.phase==="turn" : Math.abs(avatar.scene.rotation.y-facing)>.08, departureWalkBlend: locomotionState?.walkBlend, turnSign: locomotionState?.turnSign, turnProgress: locomotionState?.turnProgress });
-          animateExpression(avatar, gestureMotion, time, delta, speechLevel, gesture, teacherMotion.acknowledgementStrength);
+          teacherMotion.update(delta, { turn:locomotionState?.turn, walkPath:locomotionState?.walkPath, sideStep:locomotionState?.sidestepping ? {progress:locomotionState.lateralProgress,start:locomotionState.lateralStart,goal:locomotionState.lateralGoal} : undefined, propPose:propFrame?.pose, cameraPosition: camera.position, speechLevel, speed: Math.abs(avatar.scene.position.x-startX)/Math.max(delta,.001), moving: walking, speaking: motionRef.current.speaking,
+            target, holdPointing: authoredTarget != null, side: avatar.scene.position.x < -1 ? "left" : "right", reducedMotion, gesture, actionId: direction?.actionId, pointActionId: direction?.phase === "pointing" ? direction.actionId : undefined, turning: locomotionState ? locomotionState.phase==="turn" : Math.abs(avatar.scene.rotation.y-facing)>.08, departureWalkBlend: locomotionState?.walkBlend, turnSign: locomotionState?.turnSign, turnProgress: locomotionState?.turnProgress });
+          animateExpression(avatar, gestureMotion, time, delta, speechLevel, gesture, teacherMotion.acknowledgementStrength, teacherMotion.expressionStroke);
           renderer.domElement.dataset.motionClip = teacherMotion.state;
           renderer.domElement.dataset.gesture = teacherMotion.category;
           if(import.meta.env.DEV){
             renderer.domElement.dataset.mouthLevel=String(avatar.expressionManager?.getValue("aa")??0);
             renderer.domElement.dataset.blinkLevel=String(avatar.expressionManager?.getValue("blink")??0);
             renderer.domElement.dataset.faceExpression=JSON.stringify({happy:avatar.expressionManager?.getValue("happy"),relaxed:avatar.expressionManager?.getValue("relaxed")});
+            if (teacherMotion.dynamics?.report) renderer.domElement.dataset.dynamics=JSON.stringify(teacherMotion.dynamics.report);
             renderer.domElement.dataset.footSupport=JSON.stringify(teacherMotion.footSupportState);
             renderer.domElement.dataset.settlingFeet=String(teacherMotion.settlingFeet);
             renderer.domElement.dataset.gaitDiagnostics=JSON.stringify(teacherMotion.gaitDiagnostics);
@@ -523,6 +592,7 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
         }
         const springs = avatar.springBoneManager;
         if (springs) springSimulation?.update(delta, step => springs.update(step));
+        updateSecondary?.(delta,renderer.domElement,reducedMotion ? undefined : teacherMotion?.dynamics);
         if (direction && (direction.phase === "moving" || direction.traveling) && walking && time-lastProgressReport>2) {
           lastProgressReport=time;
           stageRef.current.onStageProgress?.(direction.actionId);
@@ -569,7 +639,7 @@ export function VrmAvatar({ frameDriver, readPointTarget, autoPointTarget = null
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [modelUrl]);
+  }, [frameDriver, modelUrl, gaitSampler, bodyModel, secondaryMotion, outfitFit, softHem]);
 
   return <div ref={hostRef} className="vrm-avatar" data-avatar-ready={loadState === "ready"}>{loadState === "error" && <span role="status">3Dモデルを読み込めません</span>}</div>;
 }
@@ -582,7 +652,11 @@ function fitAvatarToStage(avatar: VRM) {
   if (!head || !hips) return;
   const headPosition = head.getWorldPosition(new THREE.Vector3());
   const hipsPosition = hips.getWorldPosition(new THREE.Vector3());
-  const torsoHeight = headPosition.y - hipsPosition.y;
+  // v14 moves the pelvis origin within the body. Keep the stage scale
+  // tied to the original head/hip span so the same character stays as tall.
+  const torsoHeight = hips.userData.gnmPelvis === 14
+    ? Number(hips.userData.stageTorsoHeight)
+    : headPosition.y - hipsPosition.y;
   if (!Number.isFinite(torsoHeight) || torsoHeight <= 0) return;
   model.scale.multiplyScalar(0.96 / torsoHeight);
   model.updateMatrixWorld(true);
@@ -666,7 +740,7 @@ function animateAvatar(rig: VRM, motion: { state: AvatarMotion; mouthOpen: boole
 const blinkControllers = new WeakMap<VRM, TeacherBlink>();
 const faceControllers = new WeakMap<VRM, TeacherFace>();
 
-function animateExpression(rig: VRM, motion: { state: AvatarMotion; mouthOpen: boolean; speaking?: boolean }, time: number, delta: number, audioLevel?:number, gesture?:TeachingGesture, acknowledgement = 0) {
+function animateExpression(rig: VRM, motion: { state: AvatarMotion; mouthOpen: boolean; speaking?: boolean }, time: number, delta: number, audioLevel?:number, gesture?:TeachingGesture, acknowledgement = 0, stroke = 0) {
   const reacting = motion.state === "reaction";
   const speaking = motion.speaking ?? (motion.state === "mouth-open" || motion.mouthOpen);
   let blinking = blinkControllers.get(rig);
@@ -677,7 +751,7 @@ function animateExpression(rig: VRM, motion: { state: AvatarMotion; mouthOpen: b
   rig.expressionManager?.setValue("aa", THREE.MathUtils.damp(rig.expressionManager.getValue("aa") ?? 0,mouth,20,Math.min(delta,1/30)));
   let face=faceControllers.get(rig);
   if(!face){face=new TeacherFace();faceControllers.set(rig,face);}
-  const expression=face.update(delta,speaking,reacting,gesture,acknowledgement);
+  const expression=face.update(delta,speaking,reacting,gesture,acknowledgement,stroke);
   rig.expressionManager?.setValue("happy",expression.happy);
   rig.expressionManager?.setValue("relaxed",expression.relaxed);
   rig.expressionManager?.update();

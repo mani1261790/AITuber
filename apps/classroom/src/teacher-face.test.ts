@@ -38,3 +38,19 @@ it("does not hold a nod smile during buffering or after the head finishes noddin
  for(let i=0;i<180;i++)values=face.update(1/60,true,false,"nod",0);
  expect(values.happy).toBeCloseTo(.12,3);
 });
+
+it("warms a question and focuses an emphasis only during the performed stroke",()=>{
+ const face=new TeacherFace();
+ const hold=(gesture:"invite"|"emphasize",stroke:number,speaking=true)=>{
+  let values=face.update(0,speaking,false,gesture,0,stroke);
+  for(let i=0;i<120;i++)values=face.update(1/60,speaking,false,gesture,0,stroke);
+  return values;
+ };
+ expect(hold("invite",1,false).happy).toBeCloseTo(.02);
+ const question=hold("invite",1);
+ expect(question.happy).toBeGreaterThan(.24);
+ expect(question.relaxed).toBeGreaterThan(.05);
+ expect(hold("invite",0).happy).toBeCloseTo(.12);
+ expect(hold("emphasize",1).happy).toBeLessThan(.07);
+ expect(hold("emphasize",0).happy).toBeCloseTo(.12);
+});

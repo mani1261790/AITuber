@@ -57,3 +57,42 @@ it("removes an idle spine's constant lateral bias without erasing its movement",
  expect(Math.abs(sum/120)).toBeLessThan(1e-6);expect(max-min).toBeGreaterThan(.07);
  expect(Array.from(source.tracks[0]!.values)).toEqual(Array.from(new Float32Array(values)));
 });
+
+it("keeps shifting gently through long pauses without flaring the breathing arm", async () => {
+  const { QuietPosture } = await import("./quiet-posture.ts");
+  for (const fps of [30, 60, 120]) {
+    const chest = new THREE.Bone(), leftShoulder = new THREE.Bone(), leftUpperArm = new THREE.Bone();
+    chest.add(leftShoulder);
+    leftShoulder.add(leftUpperArm);
+    const bones = { chest, leftShoulder, leftUpperArm };
+    const vrm = { humanoid: { getNormalizedBoneNode: (name: string) => bones[name as keyof typeof bones] ?? null } } as unknown as VRM;
+    const posture = new QuietPosture();
+    const load: number[] = [];
+    let shoulderRise = 0, speed = 0, drop = 0, rock = 0, armFlare = 0;
+    for (let i = 0; i < 42 * fps; i++) {
+      for (const bone of Object.values(bones)) bone.quaternion.identity();
+      posture.update(1 / fps, true, false);
+      const { lateral, forwardShift, flexion } = posture.apply(vrm);
+      speed = Math.max(speed, Math.abs(lateral - (load.at(-1) ?? 0)) * fps);
+      load.push(lateral);
+      drop = Math.max(drop, flexion);
+      rock = Math.max(rock, Math.abs(forwardShift));
+      armFlare = Math.max(armFlare, Math.abs(leftShoulder.rotation.z + leftUpperArm.rotation.z));
+      if (i > 8 * fps) shoulderRise = Math.max(shoulderRise, leftShoulder.rotation.z);
+    }
+    // After the first weight transfer, keep using both legs. Include the
+    // wrap of the long sequence in the velocity check.
+    const late = load.slice(8 * fps);
+    expect(Math.max(...late)).toBeGreaterThan(0.4);
+    expect(Math.min(...late)).toBeLessThan(-0.4);
+    expect(Math.max(...load.map(Math.abs))).toBeLessThan(0.61);
+    expect(speed).toBeLessThan(0.9);
+    expect(drop).toBeGreaterThan(0.003);
+    expect(drop).toBeLessThan(0.012);
+    expect(rock).toBeGreaterThan(0.008);
+    expect(shoulderRise).toBeGreaterThan(0.01);
+    expect(armFlare).toBeLessThan(1e-6);
+    posture.update(1 / fps, false, false);
+    expect(posture.apply(vrm)).toEqual({ lateral: 0, forwardShift: 0, flexion: 0 });
+  }
+});

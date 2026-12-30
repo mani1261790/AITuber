@@ -51,3 +51,130 @@ it("uploads authored cutout thresholds and UV animation instead of drawing trans
  look.apply("original");expect(material.uniforms.alphaTest!.value).toBe(.5);
  look.dispose();geometry.dispose();material.dispose();
 });
+
+it("adjusts face and body together without accumulating colour or tinting clothes and eyes", () => {
+  const root = new THREE.Group();
+  const materials = ["Face_00_SKIN", "Body_00_SKIN", "EyeWhite", "FaceMouth_00_FACE", "Tops_01_CLOTH"].map(name => {
+    const material = new MToonMaterial();
+    material.name = "N00_000_00_" + name + " (Instance)";
+    root.add(new THREE.Mesh(new THREE.PlaneGeometry(), material));
+    return material;
+  });
+  const look = new AnimeLook();
+  look.registerCharacter(root);
+  const sample = () => materials.map(m => [m.color.getHex(), m.shadeColorFactor.getHex(), m.shadingToonyFactor]);
+  for (const mode of ["anime", "original"] as const) {
+    look.apply(mode);
+    const start = sample();
+    look.setSkinTone(mode, { depth: 48, warmth: 29 });
+    const natural = sample();
+    expect(natural[0]).toEqual(natural[1]);
+    expect(natural[0]).not.toEqual(start[0]);
+    expect(natural.slice(2)).toEqual(start.slice(2));
+    look.setSkinTone(mode, { depth: 86, warmth: 43 });
+    expect(sample()[0]).not.toEqual(natural[0]);
+    look.setSkinTone(mode, { depth: 48, warmth: 29 });
+    expect(sample()).toEqual(natural);
+    look.setSkinTone(mode, { depth: 0, warmth: 0 });
+    expect(sample()).toEqual(start);
+  }
+  look.dispose();
+  root.children.forEach(node => { if (node instanceof THREE.Mesh) node.geometry.dispose(); });
+  materials.forEach(m => m.dispose());
+});
+
+it("adds reversible diffuse fill only to the avatar and preserves the natural tint", () => {
+  const skin = new MToonMaterial();
+  skin.name = "N00_000_00_Face_00_SKIN (Instance)";
+  const originalShader = skin.fragmentShader;
+  const room = new MToonMaterial();
+  const geometry = new THREE.PlaneGeometry();
+  const look = new AnimeLook();
+  look.registerCharacter(new THREE.Mesh(geometry, skin));
+  look.registerRoom(new THREE.Mesh(geometry, room));
+  const tone = {depth:48, warmth:29};
+  for (const mode of ["anime","original"] as const) {
+    look.apply(mode);
+    look.setSkinTone(mode, tone);
+    const base = skin.color.clone(), shade = skin.shadeColorFactor.clone();
+    for (const enabled of [true, true, false]) {
+      look.apply(mode, enabled);
+      look.setSkinTone(mode, tone);
+      expect(skin.color.equals(base)).toBe(true);
+      expect(skin.shadeColorFactor.equals(shade)).toBe(true);
+      expect(room.fragmentShader).toBe(originalShader);
+      if (!enabled) {
+        expect(skin.fragmentShader).toBe(originalShader);
+        continue;
+      }
+      expect(skin.fragmentShader.match(/float fill = clamp/g)).toHaveLength(1);
+      expect(skin.fragmentShader.indexOf("float fill =")).toBeGreaterThan(skin.fragmentShader.indexOf("#include <lights_fragment_end>"));
+      expect(skin.fragmentShader.indexOf("float fill =")).toBeLessThan(skin.fragmentShader.indexOf("#include <aomap_fragment>"));
+    }
+  }
+  look.dispose();
+  skin.dispose();
+  room.dispose();
+  geometry.dispose();
+});
+
+it("layers v13 yarn over the fill, leaves other materials alone and restores both shaders", () => {
+  const root = new THREE.Group();
+  const geometry = new THREE.PlaneGeometry();
+  const baseMap = new THREE.Texture();
+  const look = new AnimeLook();
+  function add(name: string, mapped = true) {
+    const m = new MToonMaterial();
+    m.name = name;
+    if (mapped) m.map = baseMap;
+    root.add(new THREE.Mesh(geometry, m));
+    return m;
+  }
+  const knit = add("N00_007_01_Tops_01_CLOTH_01 (Instance).001 Tailored");
+  const dress = add("N00_007_01_Tops_01_CLOTH_01 (Instance) Tailored");
+  const bow = add("N00_007_02_Accessory_Tie_01_CLOTH (Instance) Tailored");
+  const band = add("Tailored cardigan and blouse fittings", false);
+  const skin = add("Face_00_SKIN");
+  const other = add("Other_CLOTH Tailored");
+  const outline = add(knit.name);
+  outline.isOutline = true;
+  const all = [knit, dress, bow, band, skin, other, outline];
+  const snapshot = () => all.map(m => [m.vertexShader, m.fragmentShader, m.shadingToonyFactor,
+    m.shadingShiftFactor, m.color.getHex(), m.shadeColorFactor.getHex()]);
+  look.registerCharacter(root);
+  const boundUniforms: THREE.ShaderMaterial["uniforms"] = knit.uniforms;
+  const shadow = boundUniforms.directionalLightShadows;
+  expect(shadow).toBeDefined();
+  const yarn = (m: THREE.ShaderMaterial) => m.uniforms.yarnMap?.value as THREE.DataTexture | undefined;
+  let tile: THREE.DataTexture | undefined;
+  for (const mode of ["anime", "original"] as const) {
+    look.apply(mode, true);
+    const start = snapshot();
+    for (const fill of [true, false, true]) {
+      look.apply(mode, fill, true);
+      expect(knit.uniforms).toBe(boundUniforms);
+      expect(boundUniforms.directionalLightShadows).toBe(shadow);
+      tile ??= yarn(knit)!;
+      expect(tile.generateMipmaps).toBe(true);
+      for (const m of [knit, dress, bow, band]) {
+        expect(yarn(m)).toBe(tile);
+        expect(m.fragmentShader.match(/uniform sampler2D yarnMap/g)).toHaveLength(1);
+        expect(m.fragmentShader.includes("float fill =")).toBe(fill);
+      }
+      expect(dress.vertexShader).not.toContain("fabricRest");
+      expect(band.vertexShader).toContain("fabricRest = position");
+      expect(band.fragmentShader).not.toContain("clothUV = mapUv");
+      expect(knit.fragmentShader).toContain("vec2 sleeve");
+      if (fill) expect(snapshot().slice(4)).toEqual(start.slice(4));
+    }
+    look.apply(mode, true, false);
+    expect(snapshot()).toEqual(start);
+    expect(yarn(knit)).toBeUndefined();
+  }
+  const dispose = vi.spyOn(tile!, "dispose");
+  look.dispose();
+  expect(dispose).toHaveBeenCalledOnce();
+  all.forEach(m => m.dispose());
+  geometry.dispose();
+  baseMap.dispose();
+});

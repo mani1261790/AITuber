@@ -8,7 +8,7 @@ const connected = new WeakSet<VRM>();
 export function connectHairCollisions(vrm: VRM) {
   const manager = vrm.springBoneManager;
   if (!manager || connected.has(vrm)) return { joints: 0, colliders: 0 };
-  const joints = [...manager.joints].filter(j => /^J_Sec_Hair\d+_(09|11|12|13)$/.test(j.bone.name));
+  const joints = [...manager.joints].filter(j => /^J_Sec_Hair\d+_(09|11|12|13|19|20|21|22)$/.test(j.bone.name));
   const spine = vrm.humanoid.getRawBoneNode("spine");
   const chest = vrm.humanoid.getRawBoneNode("upperChest") ?? vrm.humanoid.getRawBoneNode("chest");
   const hips = vrm.humanoid.getRawBoneNode("hips");

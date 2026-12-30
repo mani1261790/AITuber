@@ -15,3 +15,18 @@ it("enables lip RGB tint with RGB or RGBA attributes without changing uncolored 
  expect(colored.clone().ignoreVertexColor).toBe(false);
  expect(untouched.ignoreVertexColor).toBe(true);
 });
+
+it("limits tailored hair, fabric and leg shading to the marked teacher", () => {
+  const scene = new THREE.Group();
+  const materials = ["Body_00_SKIN", "Tops_01_CLOTH", "Shoes_01_CLOTH", "N00_Hair_00_HAIR_01", "Tailored cardigan and blouse fittings"].map(name => {
+    const material = new MToonMaterial();
+    material.name = name;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute([.85, .9, .9], 3));
+    scene.add(new THREE.Mesh(geometry, material));
+    return material;
+  });
+  expect(applyAuthoredVertexColors({scene} as VRM)).toBe(0);
+  expect(applyAuthoredVertexColors({scene} as VRM, true)).toBe(4);
+  expect(materials.map(m => m.ignoreVertexColor)).toEqual([false, false, true, false, false]);
+});

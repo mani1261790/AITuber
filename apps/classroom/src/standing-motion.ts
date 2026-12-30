@@ -20,10 +20,7 @@ export function withTeacherStance(vrm: VRM, source: THREE.AnimationClip) {
   const clip = centerStandingRoll(vrm, source);
   const lowerNames = new Set([...nodes.values()].map(node => node.name));
   clip.tracks = clip.tracks.filter(track => !lowerNames.has(track.name.split(".")[0]!));
-  const count = Math.max(2,Math.ceil(source.duration*30)+1);
-  const times = Float32Array.from({length:count},(_,i)=>source.duration*i/(count-1));
-  const rotations = new Map([...nodes.values()].map(node => [node,new Float32Array(count*4)]));
-  const positions = new Float32Array(count*3);
+  const times = [0,source.duration];
   try {
     vrm.scene.updateMatrixWorld(true);
     const localFeet = legs.map(leg=>vrm.scene.worldToLocal(leg.foot!.getWorldPosition(new THREE.Vector3())));
@@ -38,20 +35,19 @@ export function withTeacherStance(vrm: VRM, source: THREE.AnimationClip) {
       const angle=-Math.sign(localFeet[index]!.x-center)*Math.sign(forward.z || 1)*THREE.MathUtils.degToRad(7);
       return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0).applyQuaternion(vrm.scene.getWorldQuaternion(new THREE.Quaternion())),angle).multiply(rotation);
     });
-    for(let i=0;i<count;i++) {
-      restore();
-      const phase=2*Math.PI*i/(count-1);
-      hips.quaternion.identity();
-      hips.position.x += .003*Math.sin(phase);
-      hips.position.y -= .004+.001*(1-Math.cos(phase));
-      vrm.scene.updateMatrixWorld(true);
-      legs.forEach((leg,index)=>solveLeg(vrm.scene,leg.upper!,leg.lower!,leg.foot!,goals[index]!,0));
-      legs.forEach((leg,index)=>leg.foot!.quaternion.copy(leg.foot!.parent!.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(footRotations[index]!)));
-      rotations.forEach((values,node)=>node.quaternion.toArray(values,i*4));
-      hips.position.toArray(positions,i*3);
+    // Keep a single neutral stance. Weight transfer and breathing have their
+    // own timing, so neither restarts at the seam of the idle clip.
+    hips.quaternion.identity();
+    hips.position.y -= .005;
+    vrm.scene.updateMatrixWorld(true);
+    legs.forEach((leg,index)=>solveLeg(vrm.scene,leg.upper!,leg.lower!,leg.foot!,goals[index]!,0));
+    legs.forEach((leg,index)=>leg.foot!.quaternion.copy(leg.foot!.parent!.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(footRotations[index]!)));
+    for(const node of nodes.values()){
+      const rotation=node.quaternion.toArray();
+      clip.tracks.push(new THREE.QuaternionKeyframeTrack(node.name+".quaternion",times,[...rotation,...rotation]));
     }
-    rotations.forEach((values,node)=>clip.tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`,times,values)));
-    clip.tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`,times,positions));
+    const position=hips.position.toArray();
+    clip.tracks.push(new THREE.VectorKeyframeTrack(hips.name+".position",times,[...position,...position]));
     return clip;
   } finally { restore(); }
 }

@@ -1,15 +1,16 @@
+import type { MotionVariant } from "./vrm-avatar.tsx";
 import { useState } from "react";
 import { boardExamples, type LessonDirectionView } from "@aituber/contracts";
 import { LessonStage } from "./lesson-texture.tsx";
 
 /** Uses the same rasterization, reveal, stage acknowledgements as a real lesson. */
-export function BoardRehearsal({index}:{index:number}){
+export function BoardRehearsal({index,motionVariant}:{index:number;motionVariant?:MotionVariant}){
  const example=boardExamples[index]!;
  const [direction,setDirection]=useState<LessonDirectionView>({actionId:"ready",phase:"resting",position:"right",targetId:null,camera:"lecture",surface:"slides",source:"reference",reason:null});
  const [text,setText]=useState<string>(example.blackboardMarkdown);
  const [started,setStarted]=useState(false);
  return <>
-  <LessonStage scene={{id:"board-preview",title:example.title,templateId:"document",targets:[],focusedTargetId:null,focusedTargetIds:new Set()}}
+  <LessonStage motionVariant={motionVariant} scene={{id:"board-preview",title:example.title,templateId:"document",targets:[],focusedTargetId:null,focusedTargetIds:new Set()}}
    presentation={{state:"normal",mouthOpen:false,targetId:null,announcement:"板書の確認"}} projecting={direction.surface==="slides"} onSelect={()=>{}} direction={direction}
    onStageComplete={id=>{if(id!==direction.actionId)return;
     if(direction.phase==="drawing")setDirection(current=>({...current,actionId:crypto.randomUUID(),phase:"moving",position:"right"}));

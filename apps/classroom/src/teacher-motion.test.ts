@@ -47,7 +47,8 @@ it("starts a nod with speech and performs it once instead of periodically", () =
   expect(head.rotation.x).toBeCloseTo(0);
   expect(controller.acknowledgementStrength).toBe(0);
   for(let i=0;i<36;i++)controller.update(1/60,{...input,speaking:true});
-  expect(head.rotation.x).toBeGreaterThan(.32);
+  expect(head.rotation.x).toBeGreaterThan(.18);
+  expect(head.rotation.x).toBeLessThan(.21);
   expect(controller.acknowledgementStrength).toBeGreaterThan(.99);
   for(let i=0;i<180;i++)controller.update(1/60,{...input,speaking:true});
   expect(head.rotation.x).toBeCloseTo(0);
@@ -62,15 +63,17 @@ it("keeps listening gestures in the torso and head while retaining the standing 
   const vrm={scene,humanoid:{update(){},getNormalizedBoneNode(name:string){return nodes[name]??null;}}} as unknown as VRM;
   const rotations=(name:string,angle:number)=>new THREE.QuaternionKeyframeTrack(name+".quaternion",[0,1,2],[0,0,0,1,...new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),angle).toArray(),0,0,0,1]);
   const idle=new THREE.AnimationClip("idle",2,[new THREE.VectorKeyframeTrack("hips.position",[0,2],[0,1,0,0,1,0]),rotations("head",0),rotations("arm",0)]);
-  const listen=new THREE.AnimationClip("listen",2,[new THREE.VectorKeyframeTrack("hips.position",[0,1,2],[0,1,0,0,1.2,0,0,1,0]),rotations("head",.4),rotations("arm",1)]);
-  const controller=new TeacherMotion(vrm,idle,idle.clone(),idle.clone(),1,{listen,turnLeft:idle.clone(),turnRight:idle.clone()});
+  const controller=new TeacherMotion(vrm,idle,idle.clone(),idle.clone(),1);
   const input={speed:0,moving:false,speaking:false,target:null,side:"right" as const,reducedMotion:false,gesture:"listen" as const};
-  let headTurn=0;
+  let tilt=0;
   for(let i=0;i<120;i++){
-    controller.update(1/60,input);headTurn=Math.max(headTurn,Math.abs(head.rotation.y));
+    controller.update(1/60,input);tilt=Math.max(tilt,Math.abs(head.rotation.z));
+    expect(Math.abs(head.rotation.y)).toBeLessThan(.001);
     expect(hips.position.y).toBeCloseTo(1);expect(arm.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-6);
   }
-  expect(controller.state).toBe("listen");expect(headTurn).toBeGreaterThan(.1);
+  expect(controller.state).toBe("listen");expect(tilt).toBeGreaterThan(.035);
+  for(let i=0;i<100;i++)controller.update(1/60,input);
+  expect(Math.abs(head.rotation.z)).toBeLessThan(.001);
   controller.update(1/60,{...input,moving:true,speed:.8});expect(controller.state).toBe("walk");
   controller.dispose();
 });
@@ -101,7 +104,7 @@ it("starts in the authored idle pose without displaying the rig reference pose",
  expect(arm.quaternion.angleTo(q)).toBeLessThan(.001);controller.dispose();
 });
 
-it("adds speech to walking arms without modifying the gait, then fades it for a pivot",()=>{
+it("keeps spoken walking arms on the gait cycle and fades speech for a pivot",()=>{
  const create=()=>{
   const scene=new THREE.Group(),hips=new THREE.Bone(),arm=new THREE.Bone();hips.name="hips";arm.name="arm";scene.add(hips);hips.add(arm);
   const nodes={hips,rightUpperArm:arm};
@@ -116,10 +119,9 @@ it("adds speech to walking arms without modifying the gait, then fades it for a 
  for(let i=0;i<180;i++){
   silent.controller.update(1/60,input);voiced.controller.update(1/60,{...input,speaking:true});
   expect(voiced.hips.position.distanceTo(silent.hips.position)).toBeLessThan(1e-6);
+  expect(voiced.arm.quaternion.angleTo(silent.arm.quaternion)).toBeLessThan(1e-6);
  }
  expect(voiced.controller.state).toBe("walk");
- expect(voiced.arm.quaternion.angleTo(silent.arm.quaternion)).toBeGreaterThan(.02);
- expect(voiced.arm.quaternion.angleTo(silent.arm.quaternion)).toBeLessThan(.08);
  expect(voiced.controller.speechOverlayWeight).toBeGreaterThan(.29);
  for(let i=0;i<90;i++)voiced.controller.update(1/60,{...input,speaking:true,turning:true,turnProgress:.5});
  expect(voiced.controller.speechOverlayWeight).toBeLessThan(.001);
@@ -174,7 +176,8 @@ it("waits until arrival to start a spoken nod instead of consuming it during tra
  for(let i=0;i<60;i++)controller.update(1/60,{...input,moving:false,speed:0,speaking:false});
  expect(head.rotation.x).toBeCloseTo(0);
  for(let i=0;i<36;i++)controller.update(1/60,{...input,moving:false,speed:0});
- expect(head.rotation.x).toBeGreaterThan(.32);
+ expect(head.rotation.x).toBeGreaterThan(.18);
+  expect(head.rotation.x).toBeLessThan(.21);
  for(let i=0;i<180;i++)controller.update(1/60,{...input,moving:false,speed:0});
  expect(head.rotation.x).toBeCloseTo(0);
  controller.dispose();
@@ -236,7 +239,7 @@ it("retains the entry pose across turn changes and half-turn clip restarts",()=>
   const scene=new THREE.Group(),arm=new THREE.Bone();arm.name="arm";scene.add(arm);
   const vrm={scene,humanoid:{update(){},getNormalizedBoneNode:(name:string)=>name==="rightUpperArm"?arm:null}} as unknown as VRM;
   const clip=(name:string,angle:number)=>new THREE.AnimationClip(name,2,[new THREE.QuaternionKeyframeTrack("arm.quaternion",[0,2],[...new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),angle).toArray(),...new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),angle).toArray()])]);
-  const controller=new TeacherMotion(vrm,clip("idle",0),clip("talk",0),clip("walk",0),1,{listen:clip("listen",0),turnLeft:clip("left",1),turnRight:clip("right",-1)});
+  const controller=new TeacherMotion(vrm,clip("idle",0),clip("talk",0),clip("walk",0),1,{turnLeft:clip("left",1),turnRight:clip("right",-1)});
   const input={speed:0,moving:true,speaking:false,target:null,side:"right" as const,reducedMotion:false,turning:true,turnSign:1,turnProgress:0};
   const before=arm.quaternion.clone();controller.update(1/fps,input);
   expect(arm.quaternion.angleTo(before)).toBeLessThan(1e-7);
@@ -262,16 +265,16 @@ it("acknowledges silent listening once without repeating on new action ids",()=>
  const input={speed:0,moving:false,speaking:false,target:null,side:"right" as const,reducedMotion:false,gesture:"listen" as const,actionId:"a"};
  let maxPitch=0;
  for(let i=0;i<120;i++){motion.update(1/60,input);maxPitch=Math.max(maxPitch,head.rotation.x);}
- expect(maxPitch).toBeGreaterThan(.1);expect(maxPitch).toBeLessThan(.14);
+ expect(maxPitch).toBeGreaterThan(.09);expect(maxPitch).toBeLessThan(.12);
  let repeatedPitch=0;
  for(let i=0;i<180;i++){motion.update(1/60,{...input,actionId:"b"});repeatedPitch=Math.max(repeatedPitch,Math.abs(head.rotation.x));}
- expect(repeatedPitch).toBeLessThan(.005);
- expect(Math.abs(head.rotation.x)).toBeLessThan(.001);
- expect(Math.abs(chest.rotation.x)).toBeLessThan(.001);
+ // Breathing continues after the single acknowledgement.
+ expect(repeatedPitch).toBeLessThan(.011);
+ expect(Math.abs(chest.rotation.x)).toBeLessThan(.015);
  motion.update(1/60,{...input,gesture:"idle"});
  maxPitch=0;
  for(let i=0;i<100;i++){motion.update(1/60,input);maxPitch=Math.max(maxPitch,head.rotation.x);}
- expect(maxPitch).toBeGreaterThan(.1);
+ expect(maxPitch).toBeGreaterThan(.09);
  motion.dispose();
 });
 
@@ -313,7 +316,7 @@ it("introduces an explanation with one restrained open-hand gesture when speech 
  controller.dispose();
 });
 
-function createGestureRig(relaxedArms = false, fingers = false) {
+function createGestureRig(relaxedArms = false, fingers = false, talk?:THREE.AnimationClip) {
   const scene=new THREE.Group(),nodes:Record<string,THREE.Bone>={};
   const head=new THREE.Bone();head.name='head';head.position.y=1.8;scene.add(head);nodes.head=head;
   for(const side of ['left','right'] as const){
@@ -329,7 +332,7 @@ function createGestureRig(relaxedArms = false, fingers = false) {
   if (relaxedArms) for (const side of ["left", "right"] as const)
     nodes[side+"UpperArm"]!.rotation.z=(side === "left" ? -1 : 1)*Math.PI/2;
   const clip=new THREE.AnimationClip('idle',2,Object.values(nodes).map(b=>new THREE.QuaternionKeyframeTrack(`${b.name}.quaternion`,[0,2],[...b.quaternion.toArray(),...b.quaternion.toArray()])));
-  return {nodes,controller:new TeacherMotion(vrm,clip,clip.clone(),clip.clone(),1)};
+  return {nodes,controller:new TeacherMotion(vrm,clip,talk ?? clip.clone(),clip.clone(),1)};
  }
 
 it("retracts the pointing arm before starting a new emphasis",()=>{
@@ -499,7 +502,7 @@ it("lets turn foot placement catch up promptly without snapping at entry",()=>{
   const scene=new THREE.Group(),leg=new THREE.Bone();leg.name="leg";scene.add(leg);
   const vrm={scene,humanoid:{update(){},getNormalizedBoneNode:(name:string)=>name==="leftUpperLeg"?leg:null}} as unknown as VRM;
   const clip=(name:string,angle:number)=>{const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),angle);return new THREE.AnimationClip(name,1,[new THREE.QuaternionKeyframeTrack("leg.quaternion",[0,1],[...q.toArray(),...q.toArray()])]);};
-  const motion=new TeacherMotion(vrm,clip("idle",0),clip("talk",0),clip("walk",0),1,{listen:clip("listen",0),turnLeft:clip("left",.6),turnRight:clip("right",-.6)});
+  const motion=new TeacherMotion(vrm,clip("idle",0),clip("talk",0),clip("walk",0),1,{turnLeft:clip("left",.6),turnRight:clip("right",-.6)});
   for(let i=0;i<fps*.4;i++){
    const before=leg.quaternion.clone();motion.update(1/fps,{speed:0,moving:true,speaking:false,target:null,side:"right",reducedMotion:false,turning:true,turnSign:1,turnProgress:i/fps});
    expect(leg.quaternion.angleTo(before)).toBeLessThanOrEqual(5/fps+1e-6);
@@ -537,7 +540,7 @@ it("nods down and recovers in world space for both VRM versions and stage headin
   for(let i=0;i<36;i++)controller.update(1/60,input);
   scene.updateMatrixWorld(true);
   const forward=new THREE.Vector3(0,0,version==="0"?-1:1).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
-  expect(forward.y).toBeLessThan(-.32);
+  expect(forward.y).toBeLessThan(-.18);expect(forward.y).toBeGreaterThan(-.21);
   for(let i=0;i<150;i++)controller.update(1/60,input);
   expect(head.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(.001);controller.dispose();
  }
@@ -652,4 +655,162 @@ it("bounds sudden head and neck turns at multiple frame rates",()=>{
   for(let i=0;i<fps;i++){const h=head.quaternion.clone(),n=neck.quaternion.clone();controller.update(1/fps,{speed:0,moving:false,speaking:false,target:null,side:"right",reducedMotion:false});maxHead=Math.max(maxHead,h.angleTo(head.quaternion)*fps);maxNeck=Math.max(maxNeck,n.angleTo(neck.quaternion)*fps);}
   expect(maxHead).toBeLessThanOrEqual(.901);expect(maxNeck).toBeLessThanOrEqual(.451);controller.dispose();
  }
+});
+
+it("offers one hand to the class once after voice onset, then leaves space for the answer",()=>{
+ for(const side of ["left","right"] as const){
+  const {controller,nodes}=createGestureRig();
+  const arm=nodes[side+"UpperArm"]!;
+  const input={speed:0,moving:false,speaking:true,speechLevel:0,target:null,side,reducedMotion:false,gesture:"invite" as const,actionId:"ask"};
+  const rest=arm.quaternion.clone();
+  for(let i=0;i<125;i++)controller.update(1/60,input);
+  expect(arm.quaternion.angleTo(rest)).toBeLessThan(.01);
+  for(let i=0;i<85;i++)controller.update(1/60,{...input,speechLevel:.5});
+  expect(arm.quaternion.angleTo(rest)).toBeGreaterThan(.2);
+  for(let i=0;i<240;i++)controller.update(1/60,{...input,speechLevel:.5});
+  expect(arm.quaternion.angleTo(rest)).toBeLessThan(.01);
+  controller.dispose();
+ }
+});
+
+it("keeps a recorded arm and finger loop out of the standing explanation",()=>{
+ const names=["rightUpperArm","rightLowerArm","leftHand","leftMiddleProximal"];
+ const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),1.25);
+ const talk=new THREE.AnimationClip("talk",1,names.map(name=>new THREE.QuaternionKeyframeTrack(
+   name+".quaternion",[0,.5,1],[0,0,0,1,...q.toArray(),0,0,0,1])));
+ const a=createGestureRig(true,true,talk),b=createGestureRig(true,true);
+ const input={speed:0,moving:false,speaking:true,target:null,side:"right" as const,reducedMotion:false,gesture:"explain" as const};
+ for(let frame=0;frame<300;frame++){
+   for(const rig of [a,b])rig.controller.update(1/60,input);
+   for(const name of names)expect(a.nodes[name]!.quaternion.angleTo(b.nodes[name]!.quaternion)).toBeLessThan(.001);
+ }
+ expect(talk.tracks).toHaveLength(names.length);
+ a.controller.dispose();b.controller.dispose();
+});
+
+it("raises either hand near its own shoulder line before sweeping out and settling",()=>{
+ for(const fps of [30,60,120]){
+  const {nodes,controller}=createGestureRig(true);
+  for(const side of ["right","left"] as const){
+   const input={speed:0,moving:false,speaking:true,target:null,side,reducedMotion:false,gesture:"explain" as const,actionId:side};
+   const sign=side==="left"?1:-1;
+   const wrist=()=>nodes[side+"Hand"]!.getWorldPosition(new THREE.Vector3());
+   const rest=wrist(),shoulder=nodes[side+"UpperArm"]!.getWorldPosition(new THREE.Vector3());
+   const advance=(seconds:number)=>{
+    for(let frame=0;frame<Math.round(fps*seconds);frame++){
+     controller.update(1/fps,input);
+     expect(sign*(wrist().x-shoulder.x)).toBeGreaterThan(-.04);
+    }
+    return wrist();
+   };
+   const prepared=advance(.8),open=advance(1.05),release=advance(1.1),end=advance(1.1);
+   expect(prepared.y).toBeGreaterThan(rest.y+.38);
+   // A compact sweep still needs to read, without requiring a deep wind-up.
+   expect(sign*(open.x-prepared.x)).toBeGreaterThan(.15);
+   expect(sign*(open.x-shoulder.x)).toBeGreaterThan(.28);
+   expect(open.z).toBeGreaterThan(.3);
+   expect(release.y).toBeLessThan(open.y-.12);
+   expect(end.distanceTo(rest)).toBeLessThan(.001);
+  }
+  controller.dispose();
+ }
+});
+
+it("moves an open hand directly to a mid-board point without dipping below the elbow",()=>{
+ const {nodes,controller}=createGestureRig(true,true);
+ const input={speed:0,moving:false,speaking:true,side:"right" as const,reducedMotion:false,gesture:"explain" as const};
+ for(let i=0;i<60;i++)controller.update(1/60,{...input,target:null});
+ const position=(name:string)=>nodes[name]!.getWorldPosition(new THREE.Vector3());
+ for(let i=0;i<90;i++){
+   controller.update(1/60,{...input,target:new THREE.Vector3(-4,1.29,-.5)});
+   expect(position("rightHand").y).toBeGreaterThan(position("rightLowerArm").y-.03);
+ }
+ expect(position("rightHand").x).toBeLessThan(-.7);
+ controller.dispose();
+});
+
+it("passes a nod from the neck into the chest once and respects reduced motion",()=>{
+ for(const fps of [30,60,120]){
+  const scene=new THREE.Group(),chest=new THREE.Bone(),neck=new THREE.Bone(),head=new THREE.Bone();
+  scene.add(chest);chest.add(neck);neck.add(head);
+  const nodes={head,neck,chest};
+  const vrm={scene,humanoid:{update(){},getNormalizedBoneNode:(name:string)=>nodes[name as keyof typeof nodes]??null}} as unknown as VRM;
+  const idle=new THREE.AnimationClip("idle",1,Object.entries(nodes).map(([name,bone])=>{
+   bone.name=name;
+   return new THREE.QuaternionKeyframeTrack(name+".quaternion",[0,1],[0,0,0,1,0,0,0,1]);
+  }));
+  const controller=new TeacherMotion(vrm,idle,idle.clone(),idle.clone(),1);
+  const input={speed:0,moving:false,speaking:true,target:null,side:"right" as const,gesture:"nod" as const};
+  const pitch=()=>head.rotation.x+neck.rotation.x+chest.rotation.x;
+  for(let i=0;i<fps;i++)controller.update(1/fps,{...input,reducedMotion:true});
+  expect(pitch()).toBeCloseTo(0);
+  for(let i=0;i<fps*3;i++){
+   controller.update(1/fps,{...input,reducedMotion:false});
+   if(i===Math.round(.6*fps)){
+    expect(head.rotation.x).toBeGreaterThan(neck.rotation.x);
+    expect(neck.rotation.x).toBeGreaterThan(.05);
+    expect(chest.rotation.x).toBeGreaterThan(.015);
+    expect(pitch()).toBeGreaterThan(.20);
+   }
+   expect(pitch()).toBeLessThan(.225);
+   if(i>1.8*fps)expect(Math.abs(pitch())).toBeLessThan(.001);
+  }
+  controller.dispose();
+ }
+});
+
+it("carries the pointing hand into an offer or explanation instead of dropping to rest",()=>{
+ for(const fps of [30,60,120])for(const gesture of ["invite","explain"] as const){
+  const {nodes,controller}=createGestureRig(true,true);
+  const input={speed:0,moving:false,speaking:true,side:"right" as const,reducedMotion:false};
+  const wrist=()=>nodes.rightHand!.getWorldPosition(new THREE.Vector3());
+  const rest=wrist().y;
+  for(let i=0;i<2*fps;i++)controller.update(1/fps,{...input,target:new THREE.Vector3(-4,1.25,-.2),gesture:"explain",actionId:"point"});
+  let lowest=Infinity;
+  for(let i=0;i<1.45*fps;i++){
+   controller.update(1/fps,{...input,target:null,gesture,actionId:"return"});
+   lowest=Math.min(lowest,wrist().y);
+  }
+  expect(lowest-rest).toBeGreaterThan(.22);
+  for(let i=0;i<3*fps;i++)controller.update(1/fps,{...input,target:null,gesture,actionId:"return"});
+  expect(wrist().y).toBeCloseTo(rest,3);
+  controller.dispose();
+ }
+});
+
+it("keeps an offset index ray on the label as turning the wrist moves its base",()=>{
+ for(const side of ["left","right"] as const){
+  const sign=side==="left"?1:-1;
+  const scene=new THREE.Group(),nodes:Record<string,THREE.Bone>={};
+  const bone=(part:string,parent:THREE.Object3D,x:number)=>{
+   const node=new THREE.Bone();parent.add(node);node.position.x=x;
+   nodes[side+part]=node;return node;
+  };
+  const upper=bone("UpperArm",scene,sign*.2);upper.position.y=1.5;
+  const lower=bone("LowerArm",upper,sign*.4),hand=bone("Hand",lower,sign*.38);
+  const base=bone("IndexProximal",hand,sign*.1),tip=bone("IndexDistal",base,sign*.06);
+  base.position.z=.025;
+  const vrm={scene,humanoid:{getNormalizedBoneNode:(name:string)=>nodes[name]??null}} as unknown as VRM;
+  const target=new THREE.Vector3(sign*2.7,1.36,.25);
+  aimArm(vrm,side,target,1);
+  const origin=base.getWorldPosition(new THREE.Vector3());
+  const ray=tip.getWorldPosition(new THREE.Vector3()).sub(origin);
+  expect(ray.angleTo(target.clone().sub(origin))).toBeLessThan(.0001);
+ }
+});
+
+it("keeps both free hands softly curled through a stop and a long wait", () => {
+  const { nodes, controller } = createGestureRig(true, true);
+  const input = { speed: 1.7, moving: true, speaking: false, target: null, side: "right" as const, reducedMotion: false };
+  for (let i = 0; i < 60; i++) controller.update(1 / 60, input);
+  const curl = () => ["left", "right"].map(side => nodes[side + "MiddleProximal"]!.quaternion.angleTo(new THREE.Quaternion()));
+  const walking = curl();
+  for (let i = 0; i < 720; i++) {
+    controller.update(1 / 60, { ...input, speed: 0, moving: false, gesture: "idle" });
+    for (const [side, angle] of curl().entries()) {
+      expect(angle).toBeGreaterThan(0.35);
+      expect(Math.abs(angle - walking[side]!)).toBeLessThan(0.05);
+    }
+  }
+  controller.dispose();
 });

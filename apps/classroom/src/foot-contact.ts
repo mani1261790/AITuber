@@ -161,7 +161,7 @@ export class FootContact {
 }
 
 /** Preserve ankle orientation and knee bend direction while placing the support foot. */
-export function solveLeg(root: THREE.Object3D, upper: THREE.Object3D, lower: THREE.Object3D, foot: THREE.Object3D, goal: THREE.Vector3, kneeTurnout = 1) {
+export function solveLeg(root: THREE.Object3D, upper: THREE.Object3D, lower: THREE.Object3D, foot: THREE.Object3D, goal: THREE.Vector3, kneeTurnout = 1, kneeHeading?: THREE.Quaternion, preservePlane = false) {
   root.updateMatrixWorld(true);
   const hip=upper.getWorldPosition(new THREE.Vector3()),knee=lower.getWorldPosition(new THREE.Vector3()),ankle=foot.getWorldPosition(new THREE.Vector3());
   const orientation=foot.getWorldQuaternion(new THREE.Quaternion());
@@ -177,13 +177,21 @@ export function solveLeg(root: THREE.Object3D, upper: THREE.Object3D, lower: THR
   authoredPole.addScaledVector(originalAxis,-authoredPole.dot(originalAxis));
   const stability=THREE.MathUtils.smoothstep(authoredPole.length()/(a+b),.015,.08);
   authoredPole.addScaledVector(direction,-authoredPole.dot(direction));
-  const pole=new THREE.Vector3(0,0,1).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
+  const pole=new THREE.Vector3(0,0,1).applyQuaternion(kneeHeading ?? root.getWorldQuaternion(new THREE.Quaternion()));
   pole.addScaledVector(direction,-pole.dot(direction));
   if(pole.lengthSq()<1e-6){pole.set(1,0,0);pole.addScaledVector(direction,-pole.dot(direction));}
   pole.normalize();
   if(authoredPole.lengthSq()>1e-8){
     const rotation=new THREE.Quaternion().setFromUnitVectors(pole,authoredPole.normalize());
     pole.applyQuaternion(new THREE.Quaternion().slerp(rotation,stability*kneeTurnout));
+    // A nearly antiparallel fallback pole (especially on a reversing rig)
+    // can make slerp leave the bend plane. Keep the triangle exact when
+    // re-projecting a contact after a whole-body correction.
+    if(preservePlane && Math.abs(pole.dot(direction))>1e-8){
+      pole.addScaledVector(direction,-pole.dot(direction));
+      if(pole.lengthSq()<1e-8)pole.copy(authoredPole);
+      pole.normalize();
+    }
   }
   const along=(a*a-b*b+distance*distance)/(2*distance);
   const kneeGoal=hip.clone().addScaledVector(direction,along).addScaledVector(pole,Math.sqrt(Math.max(0,a*a-along*along)));

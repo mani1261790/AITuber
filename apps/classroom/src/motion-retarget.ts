@@ -65,21 +65,51 @@ export function retargetMotion(source:THREE.Object3D,clip:THREE.AnimationClip,vr
 
 const openFingerCurl = { Index: .06, Middle: .12, Ring: .18, Little: .24 } as const;
 
+// A hanging hand flexes primarily at the middle joint. The little and
+// ring fingers rest farther into the palm than the index finger.
+const restingCurl = {
+  Index: [.13,.27,.13], Middle: [.18,.37,.17],
+  Ring: [.23,.45,.22], Little: [.29,.5,.24],
+} as const;
+
+// A free hand stays softly curved when walking or at rest, with more flexion at the
+// middle joints. Leave space between the fingertips and the palm.
+const gatheredCurl = {
+  Index: [.32,.59,.26], Middle: [.42,.72,.32],
+  Ring: [.5,.83,.37], Little: [.56,.91,.41],
+} as const;
+
+// Close the fan between the knuckles without drawing the fingertips together.
+const fingerAdduction = { Index: -.055, Middle: -.015, Ring: .015, Little: .065 } as const;
+
 /** Override only the hand; underlying body motion keeps playing. */
-export function applyHandPose(vrm:VRM,pose:HandPose,side:"left"|"right",weight:number){
+export function applyHandPose(vrm:VRM,pose:HandPose,side:"left"|"right",weight:number,gatherWeight=0){
   if(pose==="original")return;
-  const q=new THREE.Quaternion();const sign=side==="left"?1:-1;
+  const gather = pose === "relaxed" ? THREE.MathUtils.clamp(gatherWeight, 0, 1) : 0;
+  const q=new THREE.Quaternion();
+  // The VRM0 wrapper reverses the lateral axis of the normalized hand.
+  const sign=(side==="left"?1:-1)*(vrm.meta?.metaVersion==="1"?-1:1);
   for(const finger of ["Index","Middle","Ring","Little"] as const){
-    const curl=pose==="open"?openFingerCurl[finger]:pose==="point"?(finger==="Index"?.025:1.05):.22;
+    const curl=pose==="open"?openFingerCurl[finger]:.025;
     for(const [i,part] of ["Proximal","Intermediate","Distal"].entries()){
       const joint=vrm.humanoid.getNormalizedBoneNode(`${side}${finger}${part}` as VRMHumanBoneName);
       // The middle joints close farther than the knuckles when making a pointing fist.
-      const angle = pose === "point" && finger !== "Index" ? [1.45, 1.5, .8][i]! : curl*(i===2?.65:1);
-      q.setFromAxisAngle(new THREE.Vector3(0,0,1),sign*angle);joint?.quaternion.slerp(q,weight);
+      const angle = pose === "relaxed"
+        ? THREE.MathUtils.lerp(restingCurl[finger][i]!, gatheredCurl[finger][i]!, gather)
+        : pose === "point" && finger !== "Index" ? [1.45, 1.5, .8][i]! : curl*(i===2?.65:1);
+      const spread = i === 0 ? sign * fingerAdduction[finger] * gather : 0;
+      q.setFromEuler(new THREE.Euler(0, spread, sign * angle));
+      joint?.quaternion.slerp(q,weight);
     }
   }
   for(const part of ["Metacarpal","Proximal","Distal"] as const){
     const joint=vrm.humanoid.getNormalizedBoneNode(`${side}Thumb${part}`);
-    q.setFromEuler(new THREE.Euler(pose==="point"?.2:.05,sign*(pose==="point"?.4:.1),sign*.1));joint?.quaternion.slerp(q,weight);
+    const opposition = part === "Metacarpal" ? .29 : .16;
+    q.setFromEuler(new THREE.Euler(
+      pose === "point" ? .2 : .05 + .07 * gather,
+      sign * (pose === "point" ? .4 : .1 + opposition * gather),
+      sign * (.1 + .08 * gather),
+    ));
+    joint?.quaternion.slerp(q,weight);
   }
 }

@@ -22,3 +22,7 @@
 .board-rehearsal-control p {margin:6px 0 0;font-size:12px;}
 .motion-lab .board-rehearsal-control button:hover {background:#d9eebd;color:#193124;}
 .motion-lab .board-rehearsal-control button:active {background:#bed896;color:#193124;}
+.lab-tone{display:grid;grid-template-columns:3em minmax(0,1fr) 2em;align-items:center;gap:10px;min-height:32px;color:#d0ded4;font-size:13px}
+.lab-tone input{width:100%;margin:0;accent-color:#99e5b5;cursor:pointer}
+.lab-tone span{text-align:right;font-variant-numeric:tabular-nums}
+.lab-segments[aria-label="画角"] button{white-space:nowrap;padding-inline:2px}
