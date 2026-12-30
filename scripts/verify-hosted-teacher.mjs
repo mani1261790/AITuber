@@ -1,5 +1,5 @@
 // Run only against the deployment. Use the real operator origin and production
-// engine, without consuming a queued job or starting a class.
+// engine, without starting a class. Skip the preview during live operations.
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
@@ -67,15 +67,35 @@ try {
   },line);
   assert.ok(result.ended);
   console.log('Fresh Irodori synthesis and playback',result);
-  // Exercise the existing, cached teacher greeting on a separate request.
-  const preview=async()=>{
-    const response=await api.post(origin+'/api/tts/check',{headers:{origin},timeout:90000});
+  // The preview must also work on a cold R2 cache. Start the regular
+  // operator worker via the UI before testing reuse without that worker.
+  const snapshot=await api.get(origin+'/api/operator/snapshot');
+  assert.equal(snapshot.status(),200);
+  const {session,jobs}=await snapshot.json();
+  if((session && session.status!=='FINISHED') || jobs.some(job=>job.status==='running')){
+    console.log('Operator busy. Skipping shared preview.');
+  } else {
+    let uploads=0;
+    context.on('response',response=>{
+      if(response.request().method()==='PUT' && new URL(response.url()).pathname.startsWith('/api/tts/jobs/') && response.ok())uploads++;
+    });
+    const path='/api/tts/check';
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+path,{timeout:300000}),
+      page.getByRole('button',{name:'先生の声を試す'}).click()
+    ]);
     assert.equal(response.status(),200);
     const wav=await response.body();
     assert.equal(wav.toString('ascii',0,4),'RIFF');
     assert.equal(wav.readUInt32LE(24),48000);
-    return sha(wav);
-  };
-  assert.equal(await preview(),await preview());
-  console.log('Repeated production teacher preview matches at 48 kHz.');
+    const player=page.locator('audio[controls]').first();
+    await player.evaluate(el=>el.play());
+    await page.waitForFunction(()=>document.querySelector('audio[controls]')?.ended,null,{timeout:30000});
+    console.log('Preview playback ended. Successful voice uploads:',uploads);
+    await page.close();
+    const replay=await api.post(origin+path,{headers:{origin},timeout:90000});
+    assert.equal(replay.status(),200);
+    assert.equal(sha(await replay.body()),sha(wav));
+    console.log('Repeated production teacher preview matches at 48 kHz after closing the operator.');
+  }
 } finally {await browser.close();}
